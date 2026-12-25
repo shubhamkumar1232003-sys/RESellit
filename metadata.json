@@ -1,0 +1,6 @@
+{
+  "name": "RESellit",
+  "description": "Buy Smart. Sell Easy. A futuristic 3D-powered student-to-student campus marketplace for books, notes, electronics, hostel essentials, and more.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

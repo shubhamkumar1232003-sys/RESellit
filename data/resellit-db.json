@@ -1,0 +1,616 @@
+{
+  "profiles": [
+    {
+      "id": "usr_demo_aarav",
+      "email": "aarav.demo@resellit.campus",
+      "passwordHash": "",
+      "fullName": "Aarav Mehta",
+      "college": "IIT Delhi",
+      "phone": "",
+      "showPhone": false,
+      "bio": "Final-year Computer Science student upgrading workstation gear before graduation.",
+      "avatarUrl": "",
+      "role": "student",
+      "emailVerified": true,
+      "suspended": false,
+      "blockedUserIds": [],
+      "isDemo": true,
+      "createdAt": "2026-08-27T17:10:26.149Z",
+      "updatedAt": "2026-12-21T17:10:26.149Z"
+    },
+    {
+      "id": "usr_demo_priya",
+      "email": "priya.demo@resellit.campus",
+      "passwordHash": "",
+      "fullName": "Priya Nair",
+      "college": "BITS Pilani",
+      "phone": "",
+      "showPhone": false,
+      "bio": "Mechanical Engineering senior selling clean semester notes and lab textbooks.",
+      "avatarUrl": "",
+      "role": "student",
+      "emailVerified": true,
+      "suspended": false,
+      "blockedUserIds": [],
+      "isDemo": true,
+      "createdAt": "2026-09-21T17:10:26.149Z",
+      "updatedAt": "2026-12-23T17:10:26.149Z"
+    },
+    {
+      "id": "usr_demo_kabir",
+      "email": "kabir.demo@resellit.campus",
+      "passwordHash": "",
+      "fullName": "Kabir Verma",
+      "college": "NIT Surathkal",
+      "phone": "",
+      "showPhone": false,
+      "bio": "Design club lead and audio enthusiast keeping hostel gear in spotless condition.",
+      "avatarUrl": "",
+      "role": "student",
+      "emailVerified": true,
+      "suspended": false,
+      "blockedUserIds": [],
+      "isDemo": true,
+      "createdAt": "2026-10-06T17:10:26.149Z",
+      "updatedAt": "2026-12-24T17:10:26.149Z"
+    },
+    {
+      "id": "usr_demo_ananya",
+      "email": "ananya.demo@resellit.campus",
+      "passwordHash": "",
+      "fullName": "Ananya Rao",
+      "college": "IISc Bengaluru",
+      "phone": "",
+      "showPhone": false,
+      "bio": "Varsity badminton player clearing out spare tournament rackets and dorm lighting.",
+      "avatarUrl": "",
+      "role": "student",
+      "emailVerified": true,
+      "suspended": false,
+      "blockedUserIds": [],
+      "isDemo": true,
+      "createdAt": "2026-10-24T17:10:26.149Z",
+      "updatedAt": "2026-12-22T17:10:26.149Z"
+    },
+    {
+      "id": "usr_efa0e7b22ff943",
+      "email": "shubhamkumar1232003@gmail.com",
+      "passwordHash": "a612ede9c67d944849776773dad7065a:bc2ed202e0028aa1f3ab8a3f7537b9da3e9b46dd18a6b176355568169bcda5b14da1ab6d0d0e8d6edbcc6d09a449ff17733f958d371315ed8b18ff693241ec14",
+      "fullName": "Shubham Kumar",
+      "college": "RESellit Moderation",
+      "phone": "9142061143",
+      "showPhone": true,
+      "bio": "RESellit Campus Marketplace Administrator",
+      "avatarUrl": "",
+      "role": "admin",
+      "emailVerified": true,
+      "suspended": false,
+      "blockedUserIds": [],
+      "isDemo": false,
+      "createdAt": "2026-12-25T17:22:33.106Z",
+      "updatedAt": "2026-12-25T17:40:31.315Z"
+    },
+    {
+      "id": "usr_41feb69ea1834f",
+      "email": "shubhamkumarssssp2005@gmail.com",
+      "passwordHash": "75f5cb039939cc10e33ead1719cb33da:259031cf6e3118f3ba4e0dc12d249551363cd684f36867831950f83017b965681f0449ae15767125e6fe6c33aaf7019d49c73950daebb2ce7acfc7026dd30c76",
+      "fullName": "Shubham Kumar",
+      "college": "Bce bakhtiyarpur",
+      "phone": "+919142061143",
+      "showPhone": true,
+      "bio": "",
+      "avatarUrl": "",
+      "role": "student",
+      "emailVerified": true,
+      "suspended": false,
+      "blockedUserIds": [],
+      "isDemo": false,
+      "createdAt": "2026-12-25T18:34:12.412Z",
+      "updatedAt": "2026-12-25T18:37:01.494Z"
+    }
+  ],
+  "adminRoles": [
+    {
+      "userId": "usr_efa0e7b22ff943",
+      "role": "super_admin",
+      "grantedBy": null,
+      "createdAt": "2026-12-25T17:22:33.106Z"
+    }
+  ],
+  "categories": [
+    {
+      "id": "cat_books",
+      "slug": "books",
+      "name": "Books",
+      "description": "Textbooks, reference manuals, competitive prep guides, and novels.",
+      "iconName": "BookOpen",
+      "imageUrl": "",
+      "sortOrder": 1,
+      "isActive": true
+    },
+    {
+      "id": "cat_electronics",
+      "slug": "electronics",
+      "name": "Electronics",
+      "description": "Laptops, monitors, tablets, calculators, and lab instruments.",
+      "iconName": "Cpu",
+      "imageUrl": "",
+      "sortOrder": 2,
+      "isActive": true
+    },
+    {
+      "id": "cat_notes",
+      "slug": "notes",
+      "name": "Notes",
+      "description": "Curated handwritten lecture notebooks, solved problem sets, and formula sheets.",
+      "iconName": "FileText",
+      "imageUrl": "",
+      "sortOrder": 3,
+      "isActive": true
+    },
+    {
+      "id": "cat_accessories",
+      "slug": "accessories",
+      "name": "Accessories",
+      "description": "Headphones, keyboards, backpacks, laptop sleeves, and desk gear.",
+      "iconName": "Headphones",
+      "imageUrl": "",
+      "sortOrder": 4,
+      "isActive": true
+    },
+    {
+      "id": "cat_hostel",
+      "slug": "hostel-essentials",
+      "name": "Hostel Essentials",
+      "description": "Study lamps, electric kettles, organizers, chairs, and room upgrades.",
+      "iconName": "Home",
+      "imageUrl": "",
+      "sortOrder": 5,
+      "isActive": true
+    },
+    {
+      "id": "cat_sports",
+      "slug": "sports",
+      "name": "Sports",
+      "description": "Rackets, cycles, dumbbells, running gear, and tournament kits.",
+      "iconName": "Trophy",
+      "imageUrl": "",
+      "sortOrder": 6,
+      "isActive": true
+    }
+  ],
+  "products": [
+    {
+      "id": "prd_demo_books",
+      "sellerId": "usr_demo_priya",
+      "title": "CS & Physics Hardcover Textbook Bundle (3 Volumes)",
+      "categorySlug": "books",
+      "description": "Bundle of three core hardcover references: Quantum Mechanics: Principles & Applications, Advanced Data Structures, and Economic Theory & Analysis. Minimal pencil notes on margins, crisp bindings, no missing pages.",
+      "price": 1299,
+      "originalPrice": 3999,
+      "condition": "Good",
+      "images": [
+        "/src/assets/images/product_engineering_books_1798218293506.jpg"
+      ],
+      "college": "BITS Pilani",
+      "location": "Central Library Plaza",
+      "contactPreference": "message",
+      "status": "active",
+      "views": 175,
+      "isTrending": true,
+      "isDemo": true,
+      "createdAt": "2026-12-25T03:10:26.149Z",
+      "updatedAt": "2026-12-25T03:10:26.149Z",
+      "currency": "INR",
+      "rejectionReason": "",
+      "isFeatured": true
+    },
+    {
+      "id": "prd_demo_headphones",
+      "sellerId": "usr_demo_kabir",
+      "title": "Matte Black ANC Wireless Over-Ear Headphones",
+      "categorySlug": "accessories",
+      "description": "Studio-tuned active noise-canceling headphones with titanium hinges and memory-foam cushions. Great for library deep-work sessions. Comes with braided USB-C cable, audio jack, and hardshell travel case.",
+      "price": 3499,
+      "originalPrice": 7999,
+      "condition": "Like New",
+      "images": [
+        "/src/assets/images/product_wireless_headphones_1798218293613.jpg"
+      ],
+      "college": "NIT Surathkal",
+      "location": "Architecture Block Courtyard",
+      "contactPreference": "message",
+      "status": "active",
+      "views": 290,
+      "isTrending": true,
+      "isDemo": true,
+      "createdAt": "2026-12-24T19:10:26.149Z",
+      "updatedAt": "2026-12-24T19:10:26.149Z",
+      "currency": "INR",
+      "rejectionReason": "",
+      "isFeatured": true
+    },
+    {
+      "id": "prd_demo_notes",
+      "sellerId": "usr_demo_priya",
+      "title": "ME 451 Heat Transfer Handwritten Spiral Notes",
+      "categorySlug": "notes",
+      "description": "Complete semester spiral notebook (140 gridded pages) covering conduction, convection, P-h diagrams, truss force-balance reviews, and worked exam derivations. Clean blue fountain-pen handwriting indexed by week.",
+      "price": 399,
+      "originalPrice": 850,
+      "condition": "New",
+      "images": [
+        "/src/assets/images/product_study_notes_1798218291671.jpg"
+      ],
+      "college": "BITS Pilani",
+      "location": "Academic Block C",
+      "contactPreference": "message",
+      "status": "active",
+      "views": 149,
+      "isTrending": true,
+      "isDemo": true,
+      "createdAt": "2026-12-24T11:10:26.149Z",
+      "updatedAt": "2026-12-24T11:10:26.149Z",
+      "currency": "INR",
+      "rejectionReason": "",
+      "isFeatured": true
+    },
+    {
+      "id": "prd_demo_lamp",
+      "sellerId": "usr_demo_kabir",
+      "title": "Minimalist Matte Aluminum Architect Desk Lamp",
+      "categorySlug": "hostel-essentials",
+      "description": "Warm dimmable LED study lamp with articulated matte black aluminum arm and weighted base. Soft glare-free beam ideal for late-night hostel study tables. Includes ceramic coaster bonus.",
+      "price": 899,
+      "originalPrice": 1999,
+      "condition": "Like New",
+      "images": [
+        "/src/assets/images/product_desk_lamp_1798218292979.jpg"
+      ],
+      "college": "NIT Surathkal",
+      "location": "Tower Hostel Block 4",
+      "contactPreference": "message",
+      "status": "active",
+      "views": 118,
+      "isTrending": false,
+      "isDemo": true,
+      "createdAt": "2026-12-23T23:10:26.149Z",
+      "updatedAt": "2026-12-23T23:10:26.149Z",
+      "currency": "INR",
+      "rejectionReason": "",
+      "isFeatured": false
+    },
+    {
+      "id": "prd_demo_racket",
+      "sellerId": "usr_demo_ananya",
+      "title": "Carbon-Fiber Badminton Racket + 2 Feather Shuttles",
+      "categorySlug": "sports",
+      "description": "Lightweight 82g carbon-fiber frame strung at 26 lbs with fresh matte grip and two practice feather shuttles. Used lightly as a backup racket during inter-college qualifiers.",
+      "price": 1199,
+      "originalPrice": 2799,
+      "condition": "Good",
+      "images": [
+        "/src/assets/images/product_sports_racket_1798218294091.jpg"
+      ],
+      "college": "IISc Bengaluru",
+      "location": "Gymkhana Indoor Court",
+      "contactPreference": "message",
+      "status": "active",
+      "views": 132,
+      "isTrending": true,
+      "isDemo": true,
+      "createdAt": "2026-12-23T15:10:26.149Z",
+      "updatedAt": "2026-12-23T15:10:26.149Z",
+      "currency": "INR",
+      "rejectionReason": "",
+      "isFeatured": true
+    }
+  ],
+  "favorites": [],
+  "conversations": [
+    {
+      "id": "cnv_dbafdf62da0646",
+      "productId": "prd_demo_books",
+      "buyerId": "usr_efa0e7b22ff943",
+      "sellerId": "usr_demo_priya",
+      "lastMessageAt": "2026-12-25T18:41:16.378Z",
+      "createdAt": "2026-12-25T18:27:16.261Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg_85255eded0c74e",
+      "conversationId": "cnv_dbafdf62da0646",
+      "senderId": "usr_efa0e7b22ff943",
+      "body": "Hi Priya Nair, is \"CS & Physics Hardcover Textbook Bundle (3 Volumes)\" still available?",
+      "readBy": [
+        "usr_efa0e7b22ff943"
+      ],
+      "createdAt": "2026-12-25T18:27:16.261Z"
+    },
+    {
+      "id": "msg_99ba14a55ccc4d",
+      "conversationId": "cnv_dbafdf62da0646",
+      "senderId": "usr_efa0e7b22ff943",
+      "body": "hii",
+      "readBy": [
+        "usr_efa0e7b22ff943"
+      ],
+      "createdAt": "2026-12-25T18:27:21.856Z"
+    },
+    {
+      "id": "msg_43775953aca641",
+      "conversationId": "cnv_dbafdf62da0646",
+      "senderId": "usr_efa0e7b22ff943",
+      "body": "Hi Priya Nair, is \"CS & Physics Hardcover Textbook Bundle (3 Volumes)\" still available?",
+      "readBy": [
+        "usr_efa0e7b22ff943"
+      ],
+      "createdAt": "2026-12-25T18:41:07.233Z"
+    },
+    {
+      "id": "msg_85cb5b0cab0343",
+      "conversationId": "cnv_dbafdf62da0646",
+      "senderId": "usr_efa0e7b22ff943",
+      "body": "Gi",
+      "readBy": [
+        "usr_efa0e7b22ff943"
+      ],
+      "createdAt": "2026-12-25T18:41:16.378Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "ntf_e10779a994824a",
+      "userId": "usr_demo_priya",
+      "type": "message",
+      "title": "Message from Shubham Kumar",
+      "body": "Gi",
+      "linkPath": "/dashboard?tab=messages&conv=cnv_dbafdf62da0646",
+      "read": false,
+      "createdAt": "2026-12-25T18:41:16.379Z"
+    },
+    {
+      "id": "ntf_0de403d2adc94d",
+      "userId": "usr_demo_priya",
+      "type": "message",
+      "title": "New inquiry on CS & Physics Hardcover Textbook Bundle (3 Volumes)",
+      "body": "Shubham Kumar: Hi Priya Nair, is \"CS & Physics Hardcover Textbook Bundle (3 Volumes)\" still available?",
+      "linkPath": "/dashboard?tab=messages&conv=cnv_dbafdf62da0646",
+      "read": false,
+      "createdAt": "2026-12-25T18:41:07.233Z"
+    },
+    {
+      "id": "ntf_5911196ab04644",
+      "userId": "usr_41feb69ea1834f",
+      "type": "verification",
+      "title": "Verify your student email",
+      "body": "Confirm your email address in your dashboard profile to unlock verified campus status.",
+      "linkPath": "/dashboard?tab=profile",
+      "read": false,
+      "createdAt": "2026-12-25T18:34:12.490Z"
+    },
+    {
+      "id": "ntf_9b5e357b6dfb4e",
+      "userId": "usr_demo_priya",
+      "type": "message",
+      "title": "Message from Shubham Kumar",
+      "body": "hii",
+      "linkPath": "/dashboard?tab=messages&conv=cnv_dbafdf62da0646",
+      "read": false,
+      "createdAt": "2026-12-25T18:27:21.857Z"
+    },
+    {
+      "id": "ntf_101e4ba6565a46",
+      "userId": "usr_demo_priya",
+      "type": "message",
+      "title": "New inquiry on CS & Physics Hardcover Textbook Bundle (3 Volumes)",
+      "body": "Shubham Kumar: Hi Priya Nair, is \"CS & Physics Hardcover Textbook Bundle (3 Volumes)\" still available?",
+      "linkPath": "/dashboard?tab=messages&conv=cnv_dbafdf62da0646",
+      "read": false,
+      "createdAt": "2026-12-25T18:27:16.262Z"
+    },
+    {
+      "id": "ntf_2aa31e9769a04a",
+      "userId": "usr_efa0e7b22ff943",
+      "type": "listing",
+      "title": "Listing published",
+      "body": "\"math\" is now live in the RESellit marketplace.",
+      "linkPath": "/products/prd_62d38531657f4a",
+      "read": false,
+      "createdAt": "2026-12-25T17:37:39.720Z"
+    }
+  ],
+  "reports": [],
+  "websiteSettings": {
+    "siteName": "RESellit",
+    "tagline": "Buy Smart. Sell Easy.",
+    "logoUrl": "",
+    "faviconUrl": "",
+    "contactEmail": "support@resellit.campus",
+    "contactPhone": "",
+    "collegeInfo": "Built for Indian College Campuses",
+    "defaultCurrency": "INR",
+    "themeMode": "dark",
+    "accentPreset": "lime",
+    "animationIntensity": "normal",
+    "maintenanceMode": false,
+    "maintenanceMessage": "RESellit is undergoing brief scheduled maintenance. Please check back shortly.",
+    "seoTitle": "RESellit — Buy Smart. Sell Easy. | Indian Campus Marketplace",
+    "seoDescription": "Buy Smart. Sell Easy. RESellit is a student-to-student Indian college marketplace for books, handwritten notes, laptops, electronics, hostel essentials, and sports gear.",
+    "requireListingApproval": false,
+    "footerDescription": "Buy Smart. Sell Easy. A trusted campus marketplace built for Indian college students to buy, sell, and exchange essentials directly on campus.",
+    "footerCopyright": "RESellit. Built for campus communities.",
+    "socialGithub": "",
+    "socialLinkedin": "",
+    "socialTwitter": "",
+    "socialInstagram": "",
+    "importantLinks": [
+      {
+        "label": "Explore Products",
+        "url": "/explore"
+      },
+      {
+        "label": "Start Selling",
+        "url": "/sell"
+      },
+      {
+        "label": "About Us",
+        "url": "/about"
+      },
+      {
+        "label": "Help Center",
+        "url": "/help"
+      }
+    ],
+    "updatedAt": "2026-12-25T19:34:26.486Z"
+  },
+  "homepageContent": {
+    "heroSubtitle": "Buy Smart. Sell Easy.",
+    "heroHeading": "Your Campus. Your Marketplace.",
+    "heroDescription": "Buy what you need. Sell what you don't. Discover smarter deals from students around you.",
+    "primaryCtaText": "Explore Marketplace",
+    "primaryCtaLink": "/explore",
+    "secondaryCtaText": "Start Selling",
+    "secondaryCtaLink": "/sell",
+    "heroBackgroundUrl": "",
+    "heroImageUrl": "",
+    "show3dSection": true,
+    "show3dObjects": true,
+    "showStatsSection": true,
+    "showCategoriesSection": true,
+    "showFeaturedSection": true,
+    "showRecentSection": true,
+    "showHowItWorksSection": true,
+    "showTrustSection": true,
+    "showBannersSection": true,
+    "showDeveloperSection": true,
+    "sectionOrder": [
+      "hero",
+      "banners",
+      "categories",
+      "featured",
+      "recent",
+      "how_it_works",
+      "developer"
+    ],
+    "trustItems": [
+      {
+        "title": "Student-focused marketplace",
+        "desc": "Listings highlight campus name, pickup location, and semester relevance."
+      },
+      {
+        "title": "Transparent product info",
+        "desc": "Standardized condition grades from New to Fair plus original MRP comparison in INR."
+      },
+      {
+        "title": "Private seller messaging",
+        "desc": "Phone numbers and email stay hidden unless a seller chooses to share them."
+      },
+      {
+        "title": "Community reporting",
+        "desc": "Report suspicious items or users directly for server-verified admin moderation."
+      }
+    ],
+    "updatedAt": "2026-12-25T18:40:57.466Z"
+  },
+  "aboutContent": {
+    "heading": "Built to make campus buying smarter and selling effortless.",
+    "description": "Every semester, valuable textbooks, laptops, desk lamps, handwritten notes, and sports kits sit unused in hostel rooms while incoming students buy them brand new at full price. RESellit closes that loop with a fast, transparent marketplace designed specifically for Indian college communities.",
+    "mission": "Make academic, tech, and hostel essentials affordable and reusable for every student across campus.",
+    "vision": "A connected student network where useful gear stays in circulation and peer trading feels effortless and safe.",
+    "story": "Started from the everyday hostel problem of seniors leaving campus with great gear and freshers searching everywhere for honest deals.",
+    "whyResellit": "Zero commissions, INR-native pricing, built-in real-time chat, and server-verified moderation built specifically for college campuses.",
+    "benefits": [
+      {
+        "title": "Zero Listing Fees",
+        "body": "Students keep 100% of every sale made directly with peers on campus."
+      },
+      {
+        "title": "Privacy by Default",
+        "body": "Phone numbers and email addresses remain hidden unless you opt in to share them."
+      },
+      {
+        "title": "Verified Moderation",
+        "body": "Community reporting connects directly to server-enforced admin moderation."
+      }
+    ],
+    "images": [],
+    "teamMembers": [],
+    "updatedAt": "2026-12-25T18:40:57.466Z"
+  },
+  "developerProfiles": [],
+  "siteBanners": [],
+  "faqs": [
+    {
+      "id": "faq_1",
+      "question": "How do I complete a purchase safely?",
+      "answer": "Always message the seller inside RESellit first, then meet in a busy campus space (library plaza, student union, or hostel lobby) to inspect the item before paying.",
+      "sortOrder": 1,
+      "isActive": true,
+      "createdAt": "2026-12-25T18:40:57.466Z",
+      "updatedAt": "2026-12-25T18:40:57.466Z"
+    },
+    {
+      "id": "faq_2",
+      "question": "Are demo listings real products?",
+      "answer": "Sample seed listings are marked clearly with \"Demo Listing\" so you can always distinguish starter catalog items from live student submissions.",
+      "sortOrder": 2,
+      "isActive": true,
+      "createdAt": "2026-12-25T18:40:57.466Z",
+      "updatedAt": "2026-12-25T18:40:57.466Z"
+    },
+    {
+      "id": "faq_3",
+      "question": "How is my phone number protected?",
+      "answer": "By default your phone number and email are hidden on listings. You can opt in per listing and toggle visibility in your dashboard profile.",
+      "sortOrder": 3,
+      "isActive": true,
+      "createdAt": "2026-12-25T18:40:57.466Z",
+      "updatedAt": "2026-12-25T18:40:57.466Z"
+    },
+    {
+      "id": "faq_4",
+      "question": "How do I report a suspicious item or user?",
+      "answer": "Use the \"Report listing\" button on any product detail page or the flag icon inside any chat thread. Reports go straight to the admin moderation queue.",
+      "sortOrder": 4,
+      "isActive": true,
+      "createdAt": "2026-12-25T18:40:57.466Z",
+      "updatedAt": "2026-12-25T18:40:57.466Z"
+    }
+  ],
+  "adminActivityLogs": [],
+  "sessions": [
+    {
+      "tokenHash": "dfd2743cb0026ebc4d58da9e107a9562ffe7778419a060a47d28dbcf53d7b119",
+      "userId": "usr_efa0e7b22ff943",
+      "expiresAt": "2027-01-01T17:22:33.167Z",
+      "createdAt": "2026-12-25T17:22:33.106Z"
+    },
+    {
+      "tokenHash": "86b7abdb4daf18b83919ff3c6d7e1e71c22203647dc492264ca2329ff221f46c",
+      "userId": "usr_efa0e7b22ff943",
+      "expiresAt": "2027-01-01T18:03:35.957Z",
+      "createdAt": "2026-12-25T18:03:35.957Z"
+    },
+    {
+      "tokenHash": "ef9104322a7b9765c0746cdf33c4d229976888ef1050d516b3d11c8605fead47",
+      "userId": "usr_efa0e7b22ff943",
+      "expiresAt": "2027-01-01T18:27:32.840Z",
+      "createdAt": "2026-12-25T18:27:32.840Z"
+    },
+    {
+      "tokenHash": "a2a8c468199bcf76c7f866da53d1c625a42cecae4af482ba97886ed3718dca72",
+      "userId": "usr_efa0e7b22ff943",
+      "expiresAt": "2027-01-01T18:36:48.427Z",
+      "createdAt": "2026-12-25T18:36:48.428Z"
+    }
+  ],
+  "actionTokens": [],
+  "contacts": [],
+  "adminClaim": {
+    "claimed": true,
+    "adminUserId": "usr_efa0e7b22ff943",
+    "claimedAt": "2026-12-25T17:22:33.106Z"
+  }
+}
