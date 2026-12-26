@@ -39,11 +39,22 @@ ALTER TABLE public.site_banners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.faqs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admin_activity_logs ENABLE ROW LEVEL SECURITY;
 
+CREATE OR REPLACE FUNCTION public.current_user_suspended()
+RETURNS BOOLEAN AS $$
+BEGIN
+  RETURN COALESCE(
+    (SELECT suspended FROM public.profiles WHERE id = auth.uid()),
+    FALSE
+  );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER STABLE;
+
 -- 1. profiles (public reads only non-sensitive columns via views/API; direct select scoped to self or admin)
 CREATE POLICY "profiles_select_self_or_admin" ON public.profiles
   FOR SELECT USING (auth.uid() = id OR public.is_admin());
 CREATE POLICY "profiles_update_self" ON public.profiles
-  FOR UPDATE USING (auth.uid() = id) WITH CHECK (auth.uid() = id AND suspended = (SELECT suspended FROM public.profiles WHERE id = auth.uid()));
+  FOR UPDATE USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id AND suspended = public.current_user_suspended());
 CREATE POLICY "profiles_admin_update" ON public.profiles
   FOR UPDATE USING (public.is_admin());
 
@@ -132,3 +143,49 @@ CREATE POLICY "faqs_admin_write" ON public.faqs FOR ALL USING (public.is_admin()
 -- 16. admin_activity_logs (append-only for admins, no delete/update)
 CREATE POLICY "admin_logs_select" ON public.admin_activity_logs FOR SELECT USING (public.is_admin());
 CREATE POLICY "admin_logs_insert" ON public.admin_activity_logs FOR INSERT WITH CHECK (public.is_admin());
+
+-- Explicit PostgreSQL role grants (required on newer Supabase projects using sb_secret/sb_publishable keys)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
+
+GRANT SELECT ON
+  public.categories,
+  public.products,
+  public.website_settings,
+  public.homepage_content,
+  public.about_content,
+  public.developer_profiles,
+  public.site_banners,
+  public.faqs
+TO anon;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  public.profiles,
+  public.admin_roles,
+  public.products,
+  public.favorites,
+  public.conversations,
+  public.messages,
+  public.notifications,
+  public.reports,
+  public.categories,
+  public.website_settings,
+  public.homepage_content,
+  public.about_content,
+  public.developer_profiles,
+  public.site_banners,
+  public.faqs,
+  public.admin_activity_logs
+TO authenticated;
+
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_super_admin() TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.current_user_suspended() TO anon, authenticated, service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
+
+NOTIFY pgrst, 'reload schema';

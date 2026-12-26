@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Archive,
   Ban,
@@ -65,6 +65,18 @@ export function DashboardPage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Chat interaction states for crisp visual feedback & error handling
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const [blockingUser, setBlockingUser] = useState(false);
+  const [reportingUser, setReportingUser] = useState(false);
+  const [reportPanelOpen, setReportPanelOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('Suspicious or abusive messaging');
+  const [reportedUserIds, setReportedUserIds] = useState<string[]>([]);
+  const [chatNotice, setChatNotice] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const conversationsRef = useRef<Conversation[]>([]);
+  conversationsRef.current = conversations;
+
   useEffect(() => {
     const requested = params.get('tab') as DashTab | null;
     if (requested) setTab(requested);
@@ -126,46 +138,72 @@ export function DashboardPage() {
   useEffect(() => {
     if (!user) return;
     if (tab === 'listings') {
-      void apiRequest<{ products: Product[] }>('/api/my/products').then((r) =>
-        setMyListings(r.products),
-      );
+      void apiRequest<{ products: Product[] }>('/api/my/products')
+        .then((r) => setMyListings(r.products))
+        .catch((err) => setErrorMsg(err instanceof Error ? err.message : 'Could not load listings.'));
     } else if (tab === 'wishlist') {
-      void apiRequest<{ products: Product[] }>('/api/favorites').then((r) =>
-        setWishlist(r.products),
-      );
+      void apiRequest<{ products: Product[] }>('/api/favorites')
+        .then((r) => setWishlist(r.products))
+        .catch((err) => setErrorMsg(err instanceof Error ? err.message : 'Could not load wishlist.'));
     } else if (tab === 'messages') {
-      void apiRequest<{ conversations: Conversation[] }>('/api/conversations').then((r) => {
-        setConversations(r.conversations);
-        if (!activeConvId && r.conversations[0]) {
-          setActiveConvId(r.conversations[0].id);
-        }
-      });
+      void apiRequest<{ conversations: Conversation[] }>('/api/conversations')
+        .then((r) => {
+          setConversations(r.conversations);
+          setActiveConvId((prev) => prev || r.conversations[0]?.id || null);
+        })
+        .catch((err) =>
+          setChatNotice({
+            tone: 'error',
+            text: err instanceof Error ? err.message : 'Could not load conversations.',
+          }),
+        );
     } else if (tab === 'notifications') {
-      void apiRequest<{ notifications: NotificationItem[] }>('/api/notifications').then((r) =>
-        setNotifications(r.notifications),
-      );
+      void apiRequest<{ notifications: NotificationItem[] }>('/api/notifications')
+        .then((r) => setNotifications(r.notifications))
+        .catch((err) =>
+          setErrorMsg(err instanceof Error ? err.message : 'Could not load notifications.'),
+        );
     }
-  }, [tab, user, activeConvId]);
+  }, [tab, user]);
 
   useEffect(() => {
     if (!user || !activeConvId || tab !== 'messages') return;
-    void apiRequest<{ messages: Message[] }>(`/api/conversations/${activeConvId}/messages`).then(
-      (r) => {
+    setReportPanelOpen(false);
+    setChatNotice(null);
+    let cancelled = false;
+    void apiRequest<{ messages: Message[] }>(`/api/conversations/${activeConvId}/messages`)
+      .then((r) => {
+        if (cancelled) return;
         setMessages(r.messages);
-        const cleared = conversations.find((c) => c.id === activeConvId)?.unreadCount || 0;
+        const cleared =
+          conversationsRef.current.find((c) => c.id === activeConvId)?.unreadCount || 0;
         if (cleared > 0) adjustUnread({ messages: -cleared });
         setConversations((prev) =>
           prev.map((c) => (c.id === activeConvId ? { ...c, unreadCount: 0 } : c)),
         );
-      },
-    );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setChatNotice({
+          tone: 'error',
+          text: err instanceof Error ? err.message : 'Could not load messages.',
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeConvId, tab, user]);
+
+  useEffect(() => {
+    if (tab !== 'messages' || !messagesEndRef.current) return;
+    messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, tab, activeConvId]);
 
   if (authLoading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-6">
-        <div className="h-8 w-56 rounded-lg bg-slate-800/80 animate-pulse" />
+        <div className="h-8 w-56 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 animate-pulse" />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-3 h-64 rounded-2xl glass-surface animate-pulse" />
           <div className="lg:col-span-9 h-80 rounded-2xl glass-surface animate-pulse" />
@@ -177,8 +215,8 @@ export function DashboardPage() {
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
-        <h1 className="font-display text-3xl font-bold text-white">Your Student Dashboard</h1>
-        <p className="text-sm text-slate-400">
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">Your Student Dashboard</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
           Sign in to manage listings, check live messages, view saved items, and update your campus
           profile.
         </p>
@@ -236,8 +274,10 @@ export function DashboardPage() {
 
   const handleSendMessage = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeConvId || !messageDraft.trim()) return;
+    if (!activeConvId || !messageDraft.trim() || sendingMsg) return;
     setErrorMsg(null);
+    setChatNotice(null);
+    setSendingMsg(true);
     try {
       const res = await apiRequest<{ message: Message }>(
         `/api/conversations/${activeConvId}/messages`,
@@ -247,37 +287,75 @@ export function DashboardPage() {
         },
       );
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
+      setConversations((prev) =>
+        prev
+          .map((c) =>
+            c.id === activeConvId
+              ? { ...c, lastMessage: res.message, lastMessageAt: res.message.createdAt }
+              : c,
+          )
+          .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime()),
+      );
       setMessageDraft('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Message failed.');
+      const msg = err instanceof Error ? err.message : 'Message could not be sent.';
+      setChatNotice({ tone: 'error', text: msg });
+      setErrorMsg(msg);
+    } finally {
+      setSendingMsg(false);
     }
   };
 
   const handleBlockUser = async (targetUserId: string) => {
+    if (blockingUser) return;
+    setBlockingUser(true);
+    setChatNotice(null);
+    setErrorMsg(null);
     try {
       const res = await apiRequest<{ blocked: boolean }>(`/api/users/${targetUserId}/block`, {
         method: 'POST',
       });
-      setStatusMsg(res.blocked ? 'User blocked from messaging you.' : 'User unblocked.');
       await refreshProfile();
+      setChatNotice({
+        tone: res.blocked ? 'warn' : 'ok',
+        text: res.blocked
+          ? 'User blocked. Messages are paused until you unblock them.'
+          : 'User unblocked. You can message each other again.',
+      });
+      setStatusMsg(res.blocked ? 'User blocked from messaging you.' : 'User unblocked.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update block list.');
+      const msg = err instanceof Error ? err.message : 'Could not update block list.';
+      setChatNotice({ tone: 'error', text: msg });
+      setErrorMsg(msg);
+    } finally {
+      setBlockingUser(false);
     }
   };
 
   const handleReportUser = async (targetUserId: string) => {
+    if (reportingUser) return;
+    setReportingUser(true);
+    setChatNotice(null);
+    setErrorMsg(null);
     try {
       await apiRequest('/api/reports', {
         method: 'POST',
         body: JSON.stringify({
           targetType: 'user',
           targetId: targetUserId,
-          reason: 'Suspicious or abusive messaging',
+          reason: reportReason,
         }),
       });
+      setReportedUserIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
+      setReportPanelOpen(false);
+      setChatNotice({ tone: 'ok', text: 'Report submitted to moderation. Thank you.' });
       setStatusMsg('User reported to moderation.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not submit report.');
+      const msg = err instanceof Error ? err.message : 'Could not submit report.';
+      setChatNotice({ tone: 'error', text: msg });
+      setErrorMsg(msg);
+    } finally {
+      setReportingUser(false);
     }
   };
 
@@ -315,18 +393,24 @@ export function DashboardPage() {
 
   const handleRequestNewCode = async () => {
     try {
-      const res = await apiRequest<{ verificationCode: string }>(
+      const res = await apiRequest<{ verificationCode: string | null; emailSent?: boolean }>(
         '/api/auth/request-verification',
         { method: 'POST' },
       );
-      setVerifyCodeInput(res.verificationCode);
-      setStatusMsg('New verification code generated below.');
+      if (res.verificationCode) {
+        setVerifyCodeInput(res.verificationCode);
+        setStatusMsg('New 6-digit OTP generated below.');
+      } else {
+        setStatusMsg('A fresh 6-digit OTP has been sent to your email address.');
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not generate code.');
     }
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const isActiveOtherBlocked = activeConv ? user.blockedUserIds.includes(activeConv.otherUser.id) : false;
+  const isActiveOtherReported = activeConv ? reportedUserIds.includes(activeConv.otherUser.id) : false;
 
   const navItems: Array<{ id: DashTab; label: string; icon: typeof Package; count?: number }> = [
     { id: 'listings', label: 'My Listings', icon: Package },
@@ -341,8 +425,8 @@ export function DashboardPage() {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
         <div>
-          <h1 className="font-display text-3xl font-bold text-white">{user.fullName}</h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">{user.fullName}</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             {user.college} · {user.emailVerified ? 'Verified email' : 'Unverified email'}
           </p>
         </div>
@@ -351,7 +435,7 @@ export function DashboardPage() {
             <button
               type="button"
               onClick={() => navigate('/admin')}
-              className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#B8FF2C]/50 text-[#B8FF2C] hover:bg-[#B8FF2C]/10 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#B8FF2C]/50 text-lime-700 dark:text-[#B8FF2C] hover:bg-[#B8FF2C]/10 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" /> Admin Console
             </button>
@@ -367,12 +451,12 @@ export function DashboardPage() {
       </div>
 
       {statusMsg && (
-        <div className="mb-6 rounded-xl border border-[#B8FF2C]/35 bg-[#B8FF2C]/10 px-4 py-3 text-sm text-[#E5FFB0]">
+        <div className="mb-6 rounded-xl border border-[#B8FF2C]/35 bg-[#B8FF2C]/10 px-4 py-3 text-sm text-slate-900 dark:text-[#E5FFB0]">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="mb-6 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div className="mb-6 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
           {errorMsg}
         </div>
       )}
@@ -386,15 +470,16 @@ export function DashboardPage() {
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={tab === item.id}
                 onClick={() => {
                   setTab(item.id);
                   setStatusMsg(null);
                   setErrorMsg(null);
                 }}
-                className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 lg:px-4 py-2.5 lg:py-3 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 lg:px-4 py-2.5 lg:py-3 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
                   tab === item.id
-                    ? 'bg-accent'
-                    : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                    ? 'bg-accent font-semibold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2">
@@ -413,7 +498,7 @@ export function DashboardPage() {
               await logout();
               navigate('/');
             }}
-            className="shrink-0 lg:w-full flex items-center gap-2 px-3.5 lg:px-4 py-2.5 lg:py-3 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap text-rose-300 hover:bg-slate-800/70 cursor-pointer lg:mt-4"
+            className="shrink-0 lg:w-full flex items-center gap-2 px-3.5 lg:px-4 py-2.5 lg:py-3 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 cursor-pointer lg:mt-4"
           >
             <LogOut className="w-4 h-4" /> Sign Out
           </button>
@@ -423,10 +508,10 @@ export function DashboardPage() {
         <section className="lg:col-span-9">
           {tab === 'listings' && (
             <div className="space-y-4">
-              <h2 className="font-display text-xl font-semibold text-white">My Listings</h2>
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">My Listings</h2>
               {myListings.length === 0 ? (
                 <div className="rounded-2xl glass-surface p-10 text-center space-y-4">
-                  <p className="text-sm text-slate-400">You haven&apos;t published any items yet.</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">You haven&apos;t published any items yet.</p>
                   <button
                     type="button"
                     onClick={() => navigate('/sell')}
@@ -450,11 +535,11 @@ export function DashboardPage() {
                           src={item.images[0]}
                           alt={item.title}
                           referrerPolicy="no-referrer"
-                          className="w-20 aspect-[4/3] rounded-lg object-cover shrink-0 bg-slate-900"
+                          className="w-20 aspect-[4/3] rounded-lg object-cover shrink-0 bg-slate-100 dark:bg-slate-900"
                         />
                         <div className="min-w-0">
-                          <h3 className="text-sm font-semibold text-white truncate">{item.title}</h3>
-                          <p className="text-xs text-slate-400 mt-1 tabular-nums">
+                          <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
                             {formatCurrency(item.price, item.currency)} · {item.condition} ·{' '}
                             <span
                               className={`capitalize font-medium ${
@@ -463,8 +548,8 @@ export function DashboardPage() {
                                   : item.status === 'pending'
                                     ? 'text-amber-300'
                                     : item.status === 'rejected'
-                                      ? 'text-rose-300'
-                                      : 'text-slate-400'
+                                      ? 'text-rose-700 dark:text-rose-300'
+                                      : 'text-slate-600 dark:text-slate-400'
                               }`}
                             >
                               {item.status}
@@ -472,7 +557,7 @@ export function DashboardPage() {
                             · {item.views} views
                           </p>
                           {item.status === 'rejected' && item.rejectionReason && (
-                            <p className="text-xs text-rose-300 mt-1">
+                            <p className="text-xs text-rose-700 dark:text-rose-300 mt-1">
                               Moderation note: {item.rejectionReason}
                             </p>
                           )}
@@ -485,7 +570,7 @@ export function DashboardPage() {
                             onClick={() =>
                               handleSetListingStatus(item, item.status === 'sold' ? 'active' : 'sold')
                             }
-                            className="px-3 py-2 rounded-lg text-xs border border-slate-700 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                            className="px-3 py-2 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                           >
                             {item.status === 'sold' ? 'Relist' : 'Mark Sold'}
                           </button>
@@ -495,7 +580,7 @@ export function DashboardPage() {
                             type="button"
                             onClick={() => handleSetListingStatus(item, 'archived')}
                             title="Archive listing"
-                            className="p-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+                            className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                           >
                             <Archive className="w-4 h-4" />
                           </button>
@@ -504,7 +589,7 @@ export function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => handleSetListingStatus(item, 'active')}
-                            className="px-3 py-2 rounded-lg text-xs border border-slate-700 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                            className="px-3 py-2 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                           >
                             Restore
                           </button>
@@ -513,7 +598,7 @@ export function DashboardPage() {
                           type="button"
                           onClick={() => navigate(`/sell?edit=${item.id}`)}
                           aria-label="Edit listing"
-                          className="p-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+                          className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -521,7 +606,7 @@ export function DashboardPage() {
                           type="button"
                           onClick={() => handleDeleteListing(item.id)}
                           aria-label="Delete listing"
-                          className="p-2 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                          className="p-2 rounded-lg border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -535,10 +620,10 @@ export function DashboardPage() {
 
           {tab === 'wishlist' && (
             <div className="space-y-4">
-              <h2 className="font-display text-xl font-semibold text-white">Saved Wishlist</h2>
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Saved Wishlist</h2>
               {wishlist.length === 0 ? (
                 <div className="rounded-2xl glass-surface p-10 text-center space-y-4">
-                  <p className="text-sm text-slate-400">Your wishlist is empty.</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">Your wishlist is empty.</p>
                   <button
                     type="button"
                     onClick={() => navigate('/explore')}
@@ -566,115 +651,229 @@ export function DashboardPage() {
           {tab === 'messages' && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[480px]">
               <div className="md:col-span-4 rounded-2xl glass-surface p-3 space-y-1.5 overflow-y-auto max-h-[540px]">
-                <p className="text-xs font-semibold text-slate-400 px-2 py-1">Conversations</p>
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 px-2 py-1">Conversations</p>
                 {conversations.length === 0 ? (
                   <p className="text-xs text-slate-500 px-2 py-6 text-center">
                     No conversations yet. Click Contact Seller on any product to start chatting.
                   </p>
                 ) : (
-                  conversations.map((conv) => (
-                    <button
-                      key={conv.id}
-                      type="button"
-                      onClick={() => setActiveConvId(conv.id)}
-                      className={`w-full text-left p-3 rounded-xl transition-colors cursor-pointer ${
-                        activeConvId === conv.id
-                          ? 'bg-slate-800 text-white'
-                          : 'text-slate-300 hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold truncate">
-                          {conv.otherUser.fullName}
-                        </span>
-                        {conv.unreadCount > 0 && (
-                          <span className="font-mono text-xs text-[#B8FF2C]">{conv.unreadCount}</span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-400 truncate mt-0.5">
-                        {conv.product?.title || 'Listing'}
-                      </p>
-                    </button>
-                  ))
+                  conversations.map((conv) => {
+                    const blocked = user.blockedUserIds.includes(conv.otherUser.id);
+                    const isSelected = activeConvId === conv.id;
+                    return (
+                      <button
+                        key={conv.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setActiveConvId(conv.id)}
+                        className={`w-full text-left p-3 rounded-xl border cursor-pointer ${
+                          isSelected
+                            ? 'bg-lime-100/80 dark:bg-slate-800 border-lime-500/50 dark:border-[#B8FF2C]/45 text-slate-900 dark:text-white'
+                            : 'border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold truncate">
+                            {conv.otherUser.fullName}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {blocked && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
+                                Blocked
+                              </span>
+                            )}
+                            {conv.unreadCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#B8FF2C]/25 font-mono text-[10px] font-bold text-slate-900 dark:text-[#B8FF2C]">
+                                {conv.unreadCount}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                          {conv.product?.title || 'Listing'}
+                        </p>
+                      </button>
+                    );
+                  })
                 )}
               </div>
 
-              <div className="md:col-span-8 rounded-2xl glass-surface flex flex-col max-h-[540px] overflow-hidden">
+              <div className="md:col-span-8 rounded-2xl glass-surface flex flex-col max-h-[580px] overflow-hidden">
                 {activeConv ? (
                   <>
-                    <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+                    <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {activeConv.otherUser.fullName}
-                        </p>
-                        <p className="text-xs text-slate-400 truncate">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {activeConv.otherUser.fullName}
+                          </p>
+                          {isActiveOtherBlocked && (
+                            <span className="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                              Blocked
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
                           {activeConv.product?.title}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
+                          disabled={blockingUser}
+                          aria-pressed={isActiveOtherBlocked}
                           onClick={() => handleBlockUser(activeConv.otherUser.id)}
-                          title="Block or unblock user"
-                          className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                          title={isActiveOtherBlocked ? 'Unblock user' : 'Block user'}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                            isActiveOtherBlocked
+                              ? 'bg-rose-500/20 border-rose-500/70 text-rose-800 dark:text-rose-200 shadow-md shadow-rose-500/20'
+                              : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-rose-500/15 hover:border-rose-500/50 hover:text-rose-700 dark:hover:text-rose-200'
+                          }`}
                         >
-                          <Ban className="w-4 h-4" />
+                          <Ban className="w-3.5 h-3.5" />
+                          <span>
+                            {blockingUser
+                              ? 'Updating...'
+                              : isActiveOtherBlocked
+                                ? 'Unblock'
+                                : 'Block'}
+                          </span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleReportUser(activeConv.otherUser.id)}
+                          aria-pressed={reportPanelOpen || isActiveOtherReported}
+                          onClick={() => setReportPanelOpen((v) => !v)}
                           title="Report user"
-                          className="p-2 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 cursor-pointer"
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                            isActiveOtherReported
+                              ? 'bg-amber-500/20 border-amber-500/70 text-amber-800 dark:text-amber-200 shadow-md shadow-amber-500/20'
+                              : reportPanelOpen
+                                ? 'bg-rose-500/20 border-rose-500/70 text-rose-800 dark:text-rose-200'
+                                : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-amber-500/15 hover:border-amber-500/50 hover:text-amber-800 dark:hover:text-amber-200'
+                          }`}
                         >
-                          <Flag className="w-4 h-4" />
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>{isActiveOtherReported ? 'Reported' : 'Report'}</span>
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                      {messages.map((m) => {
-                        const mine = m.senderId === user.id;
-                        return (
-                          <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                            <div
-                              className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-sm ${
-                                mine
-                                  ? 'bg-[#B8FF2C] text-[#090D16]'
-                                  : 'bg-slate-800 text-slate-100'
-                              }`}
-                            >
-                              <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                              <p
-                                className={`text-[10px] mt-1 ${
-                                  mine ? 'text-[#090D16]/70' : 'text-slate-400'
+                    {reportPanelOpen && (
+                      <div className="px-4 py-3 bg-amber-500/10 dark:bg-amber-500/15 border-b border-amber-500/35 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                        <select
+                          value={reportReason}
+                          onChange={(e) => setReportReason(e.target.value)}
+                          className="flex-1 rounded-lg bg-white dark:bg-[#0C1220] border border-amber-500/40 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                        >
+                          <option value="Suspicious or abusive messaging">Suspicious or abusive messaging</option>
+                          <option value="Scam or payment fraud">Scam or payment fraud</option>
+                          <option value="Fake or misleading listing">Fake or misleading listing</option>
+                          <option value="Spam or harassment">Spam or harassment</option>
+                        </select>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={reportingUser}
+                            onClick={() => handleReportUser(activeConv.otherUser.id)}
+                            className="px-3 py-1.5 rounded-lg bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 disabled:opacity-60 cursor-pointer"
+                          >
+                            {reportingUser ? 'Submitting...' : 'Submit Report'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReportPanelOpen(false)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {chatNotice && (
+                      <div
+                        className={`px-4 py-2 text-xs font-medium border-b ${
+                          chatNotice.tone === 'error'
+                            ? 'bg-rose-500/15 border-rose-500/35 text-rose-800 dark:text-rose-200'
+                            : chatNotice.tone === 'warn'
+                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-900 dark:text-amber-200'
+                              : 'bg-[#B8FF2C]/15 border-[#B8FF2C]/40 text-slate-900 dark:text-[#E5FFB0]'
+                        }`}
+                      >
+                        {chatNotice.text}
+                      </div>
+                    )}
+
+                    <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[260px]">
+                      {messages.length === 0 ? (
+                        <p className="text-xs text-slate-500 text-center py-10">
+                          No messages yet. Say hello to start coordinating your campus meetup.
+                        </p>
+                      ) : (
+                        messages.map((m) => {
+                          const mine = m.senderId === user.id;
+                          return (
+                            <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                              <div
+                                className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
+                                  mine
+                                    ? 'bg-[#B8FF2C] text-[#090D16]'
+                                    : 'bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                                 }`}
                               >
-                                {formatRelativeTime(m.createdAt)}
-                              </p>
+                                <p className="whitespace-pre-wrap break-words">{m.body}</p>
+                                <p
+                                  className={`text-[10px] mt-1 ${
+                                    mine ? 'text-[#090D16]/70' : 'text-slate-600 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {formatRelativeTime(m.createdAt)}
+                                </p>
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })
+                      )}
+                      <div ref={messagesEndRef} />
                     </div>
 
-                    <form
-                      onSubmit={handleSendMessage}
-                      className="p-3 border-t border-slate-800 flex gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={messageDraft}
-                        onChange={(e) => setMessageDraft(e.target.value)}
-                        placeholder="Write a message..."
-                        className="flex-1 rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-2.5 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        className="px-4 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] cursor-pointer"
+                    {isActiveOtherBlocked ? (
+                      <div className="p-3.5 border-t border-rose-500/35 bg-rose-500/10 flex items-center justify-between gap-3">
+                        <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
+                          You blocked {activeConv.otherUser.fullName}. Unblock to continue chatting.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={blockingUser}
+                          onClick={() => handleBlockUser(activeConv.otherUser.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                        >
+                          Unblock
+                        </button>
+                      </div>
+                    ) : (
+                      <form
+                        onSubmit={handleSendMessage}
+                        className="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2"
                       >
-                        <Send className="w-4 h-4" />
-                      </button>
-                    </form>
+                        <input
+                          type="text"
+                          value={messageDraft}
+                          disabled={sendingMsg}
+                          onChange={(e) => setMessageDraft(e.target.value)}
+                          placeholder="Write a message..."
+                          className="flex-1 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none disabled:opacity-60"
+                        />
+                        <button
+                          type="submit"
+                          disabled={sendingMsg || !messageDraft.trim()}
+                          aria-label="Send message"
+                          className="px-4 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] font-semibold hover:bg-[#C8FF59] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Send className="w-4 h-4" />
+                        </button>
+                      </form>
+                    )}
                   </>
                 ) : (
                   <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500">
@@ -688,7 +887,7 @@ export function DashboardPage() {
           {tab === 'notifications' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-xl font-semibold text-white">Notifications</h2>
+                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Notifications</h2>
                 <button
                   type="button"
                   onClick={async () => {
@@ -696,13 +895,13 @@ export function DashboardPage() {
                     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
                     adjustUnread({ notifications: -unreadNotifications });
                   }}
-                  className="text-xs text-[#B8FF2C] hover:text-[#C8FF59] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="text-xs text-lime-700 dark:text-[#B8FF2C] hover:text-[#C8FF59] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <CheckCheck className="w-4 h-4" /> Mark all read
                 </button>
               </div>
               {notifications.length === 0 ? (
-                <div className="rounded-2xl glass-surface p-10 text-center text-sm text-slate-400">
+                <div className="rounded-2xl glass-surface p-10 text-center text-sm text-slate-600 dark:text-slate-400">
                   No notifications yet.
                 </div>
               ) : (
@@ -723,17 +922,17 @@ export function DashboardPage() {
                       }}
                       className={`w-full text-left p-4 rounded-2xl border transition-colors cursor-pointer ${
                         n.read
-                          ? 'glass-surface text-slate-300'
-                          : 'bg-[#152038] border-[#B8FF2C]/40 text-white'
+                          ? 'glass-surface text-slate-700 dark:text-slate-300'
+                          : 'bg-lime-50 dark:bg-[#152038] border-lime-500/60 dark:border-[#B8FF2C]/40 text-slate-900 dark:text-white'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-sm font-semibold">{n.title}</p>
-                        <span className="text-xs text-slate-400">
+                        <span className="text-xs text-slate-600 dark:text-slate-400">
                           {formatRelativeTime(n.createdAt)}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 mt-1">{n.body}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
                     </button>
                   ))}
                 </div>
@@ -745,19 +944,21 @@ export function DashboardPage() {
             <div className="space-y-6">
               {!user.emailVerified && (
                 <div className="rounded-2xl border border-indigo-400/35 bg-indigo-500/10 p-5 space-y-3">
-                  <h3 className="font-display text-base font-semibold text-white">
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                     Verify Your Student Email
                   </h3>
-                  <p className="text-xs text-indigo-100/80">
-                    Enter your verification code below to display verified status on your listings.
+                  <p className="text-xs text-indigo-900/80 dark:text-indigo-100/80">
+                    Enter the 6-digit OTP sent to your email to display verified status on your listings.
                   </p>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
+                      inputMode="numeric"
+                      maxLength={6}
                       value={verifyCodeInput}
-                      onChange={(e) => setVerifyCodeInput(e.target.value)}
-                      placeholder="Paste verification code"
-                      className="flex-1 rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2 text-xs text-white font-mono"
+                      onChange={(e) => setVerifyCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Enter 6-digit OTP"
+                      className="flex-1 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs text-slate-900 dark:text-white font-mono tracking-widest"
                     />
                     <button
                       type="button"
@@ -769,7 +970,7 @@ export function DashboardPage() {
                     <button
                       type="button"
                       onClick={handleRequestNewCode}
-                      className="px-4 py-2 rounded-xl border border-slate-600 text-xs text-slate-200 cursor-pointer"
+                      className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-xs text-slate-800 dark:text-slate-200 cursor-pointer"
                     >
                       New Code
                     </button>
@@ -778,9 +979,9 @@ export function DashboardPage() {
               )}
 
               <form onSubmit={handleSaveProfile} className="rounded-2xl glass-surface p-6 space-y-4">
-                <h2 className="font-display text-xl font-semibold text-white">My Profile</h2>
-                <div className="flex items-center gap-4 pb-2 border-b border-slate-800/70">
-                  <div className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">My Profile</h2>
+                <div className="flex items-center gap-4 pb-2 border-b border-slate-200/70 dark:border-slate-800/70">
+                  <div className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center justify-center shrink-0">
                     {profileForm.avatarUrl ? (
                       <img
                         src={profileForm.avatarUrl}
@@ -793,7 +994,7 @@ export function DashboardPage() {
                   </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2">
-                      <label className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1.5 cursor-pointer">
+                      <label className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer">
                         <Upload className="w-3.5 h-3.5" />
                         <span>{avatarUploading ? 'Uploading...' : 'Upload Avatar'}</span>
                         <input
@@ -808,54 +1009,54 @@ export function DashboardPage() {
                         <button
                           type="button"
                           onClick={() => setProfileForm((p) => ({ ...p, avatarUrl: '' }))}
-                          className="px-3 py-1.5 rounded-lg text-xs text-rose-300 border border-rose-500/35 hover:bg-rose-500/10 cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg text-xs text-rose-700 dark:text-rose-300 border border-rose-500/35 hover:bg-rose-500/10 cursor-pointer"
                         >
                           Remove
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-400">JPEG, PNG, or WebP · Max 2 MB</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">JPEG, PNG, or WebP · Max 2 MB</p>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs text-slate-300 block">Full Name</label>
+                    <label className="text-xs text-slate-700 dark:text-slate-300 block">Full Name</label>
                     <input
                       type="text"
                       value={profileForm.fullName}
                       onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))}
-                      className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                      className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-xs text-slate-300 block">College Name</label>
+                    <label className="text-xs text-slate-700 dark:text-slate-300 block">College Name</label>
                     <input
                       type="text"
                       value={profileForm.college}
                       onChange={(e) => setProfileForm((p) => ({ ...p, college: e.target.value }))}
-                      className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                      className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                     />
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs text-slate-300 block">Phone Number (optional)</label>
+                  <label className="text-xs text-slate-700 dark:text-slate-300 block">Phone Number (optional)</label>
                   <input
                     type="tel"
                     value={profileForm.phone}
                     onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))}
-                    className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                    className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs text-slate-300 block">Short Bio</label>
+                  <label className="text-xs text-slate-700 dark:text-slate-300 block">Short Bio</label>
                   <textarea
                     rows={3}
                     value={profileForm.bio}
                     onChange={(e) => setProfileForm((p) => ({ ...p, bio: e.target.value }))}
-                    className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                    className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
-                <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={profileForm.showPhone}
@@ -876,13 +1077,13 @@ export function DashboardPage() {
 
           {tab === 'settings' && (
             <div className="rounded-2xl glass-surface p-6 space-y-5">
-              <h2 className="font-display text-xl font-semibold text-white">Account Settings</h2>
-              <div className="space-y-1 text-sm text-slate-300">
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Account Settings</h2>
+              <div className="space-y-1 text-sm text-slate-700 dark:text-slate-300">
                 <p>Account Email: {user.email}</p>
                 <p>Role: {user.role === 'admin' ? 'Administrator' : 'Student'}</p>
                 <p>Blocked users: {user.blockedUserIds.length}</p>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Need to reset your password? Sign out and use &ldquo;Forgot your password?&rdquo; on
                 the sign-in screen to issue a secure reset token.
               </p>
@@ -892,7 +1093,7 @@ export function DashboardPage() {
                   await logout();
                   navigate('/auth');
                 }}
-                className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-700 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Sign Out &amp; Reset Password
               </button>

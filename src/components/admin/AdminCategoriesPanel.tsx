@@ -93,7 +93,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
   return (
     <div className="space-y-6">
       <div className="rounded-2xl glass-surface p-6 space-y-4">
-        <h2 className="font-display text-lg font-semibold text-white">
+        <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
           {draft.id ? 'Edit Category' : 'Add New Category'}
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -102,19 +102,19 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
             placeholder="Category Name"
             value={draft.name}
             onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-            className="rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2 text-sm text-white"
+            className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
           />
           <input
             type="text"
             placeholder="Short description"
             value={draft.description}
             onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-            className="rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2 text-sm text-white"
+            className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
           />
           <select
             value={draft.iconName}
             onChange={(e) => setDraft((d) => ({ ...d, iconName: e.target.value }))}
-            className="rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2 text-sm text-white"
+            className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
           >
             {ICONS.map((icon) => (
               <option key={icon} value={icon}>
@@ -127,11 +127,11 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
             placeholder="Order"
             value={draft.sortOrder}
             onChange={(e) => setDraft((d) => ({ ...d, sortOrder: Number(e.target.value) }))}
-            className="rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2 text-sm text-white"
+            className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
           />
         </div>
         <div className="flex flex-wrap items-center gap-4">
-          <label className="px-3 py-2 rounded-lg text-xs bg-slate-800 text-slate-200 hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer">
+          <label className="px-3 py-2 rounded-lg text-xs bg-slate-200 dark:bg-slate-800 text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer">
             <Upload className="w-3.5 h-3.5" /> {draft.imageUrl ? 'Replace Image' : 'Upload Cover'}
             <input
               type="file"
@@ -140,7 +140,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
               className="sr-only"
             />
           </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={draft.isActive}
@@ -161,7 +161,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
             <button
               type="button"
               onClick={() => setDraft(EMPTY_CAT)}
-              className="text-xs text-slate-400 cursor-pointer"
+              className="text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
             >
               Cancel
             </button>
@@ -171,7 +171,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
 
       <div className="rounded-2xl glass-surface overflow-x-auto">
         <table className="w-full text-sm text-left">
-          <thead className="border-b border-slate-800 text-xs text-slate-400">
+          <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
             <tr>
               <th className="px-5 py-3.5 font-medium">Category</th>
               <th className="px-5 py-3.5 font-medium">Order</th>
@@ -180,23 +180,23 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
               <th className="px-5 py-3.5 font-medium text-right">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/70">
+          <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
             {categories.map((cat) => (
               <tr key={cat.id}>
-                <td className="px-5 py-3.5 text-white font-medium">
+                <td className="px-5 py-3.5 text-slate-900 dark:text-white font-medium">
                   <div className="flex items-center gap-3">
                     {cat.imageUrl ? (
                       <img src={cat.imageUrl} alt="" className="w-9 h-9 rounded-lg object-cover" />
                     ) : null}
                     <div>
                       <p>{cat.name}</p>
-                      <p className="text-xs text-slate-400">{cat.slug}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">{cat.slug}</p>
                     </div>
                   </div>
                 </td>
-                <td className="px-5 py-3.5 font-mono text-slate-300 tabular-nums">{cat.sortOrder}</td>
-                <td className="px-5 py-3.5 font-mono text-slate-300 tabular-nums">{cat.productCount}</td>
-                <td className="px-5 py-3.5 text-xs text-slate-300">
+                <td className="px-5 py-3.5 font-mono text-slate-700 dark:text-slate-300 tabular-nums">{cat.sortOrder}</td>
+                <td className="px-5 py-3.5 font-mono text-slate-700 dark:text-slate-300 tabular-nums">{cat.productCount}</td>
+                <td className="px-5 py-3.5 text-xs text-slate-700 dark:text-slate-300">
                   {cat.isActive ? 'Active' : 'Hidden'}
                 </td>
                 <td className="px-5 py-3.5 text-right flex justify-end gap-2">
@@ -213,7 +213,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
                         isActive: cat.isActive,
                       })
                     }
-                    className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-200 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-200 cursor-pointer"
                   >
                     Edit
                   </button>
@@ -228,7 +228,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
                         onError(err instanceof Error ? err.message : 'Cannot delete category.');
                       }
                     }}
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 cursor-pointer"
+                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-700 dark:text-rose-300 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

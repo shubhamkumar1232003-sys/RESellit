@@ -1,36 +1,119 @@
-import { lazy, Suspense } from 'react';
+import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import { Layout } from './components/Layout';
 import { AuthProvider } from './lib/auth';
 import { RouterProvider, useRouter } from './lib/router';
 import { SiteConfigProvider } from './lib/siteConfig';
+import { AuthPage } from './pages/AuthPage';
 import { HomePage } from './pages/HomePage';
 
-const ExplorePage = lazy(() =>
+function isChunkLoadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .* failed|does not provide an export/i.test(
+    msg,
+  );
+}
+
+function reloadOnceForStaleChunk(): boolean {
+  try {
+    const key = 'resellit_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) || '0');
+    if (Date.now() - last < 15_000) return false;
+    sessionStorage.setItem(key, String(Date.now()));
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(factory: () => Promise<{ default: T }>) {
+  return lazy(() =>
+    factory().catch((err) => {
+      if (isChunkLoadError(err) && reloadOnceForStaleChunk()) {
+        return new Promise<{ default: T }>(() => {});
+      }
+      throw err;
+    }),
+  );
+}
+
+interface RouteErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class RouteErrorBoundary extends Component<{ children: ReactNode }, RouteErrorBoundaryState> {
+  state: RouteErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): RouteErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Could not load this page.' };
+  }
+
+  componentDidCatch(error: Error) {
+    if (isChunkLoadError(error)) {
+      reloadOnceForStaleChunk();
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+            Page updated — please refresh
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            A newer version of RESellit is ready. Reload to continue cleanly.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-sm font-semibold hover:bg-[#C8FF59] cursor-pointer"
+          >
+            Reload App
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const ExplorePage = lazyWithRetry(() =>
   import('./pages/ExplorePage').then((m) => ({ default: m.ExplorePage })),
 );
-const ProductDetailPage = lazy(() =>
+const ProductDetailPage = lazyWithRetry(() =>
   import('./pages/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage })),
 );
-const SellPage = lazy(() => import('./pages/SellPage').then((m) => ({ default: m.SellPage })));
-const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
-const DashboardPage = lazy(() =>
+const SellPage = lazyWithRetry(() =>
+  import('./pages/SellPage').then((m) => ({ default: m.SellPage })),
+);
+const DashboardPage = lazyWithRetry(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 );
-const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
-const AboutPage = lazy(() => import('./pages/InfoPages').then((m) => ({ default: m.AboutPage })));
-const ContactPage = lazy(() =>
+const AdminPage = lazyWithRetry(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+);
+const AboutPage = lazyWithRetry(() =>
+  import('./pages/InfoPages').then((m) => ({ default: m.AboutPage })),
+);
+const ContactPage = lazyWithRetry(() =>
   import('./pages/InfoPages').then((m) => ({ default: m.ContactPage })),
 );
-const HelpPage = lazy(() => import('./pages/InfoPages').then((m) => ({ default: m.HelpPage })));
-const LegalPage = lazy(() => import('./pages/InfoPages').then((m) => ({ default: m.LegalPage })));
-const NotFoundPage = lazy(() =>
+const HelpPage = lazyWithRetry(() =>
+  import('./pages/InfoPages').then((m) => ({ default: m.HelpPage })),
+);
+const LegalPage = lazyWithRetry(() =>
+  import('./pages/InfoPages').then((m) => ({ default: m.LegalPage })),
+);
+const NotFoundPage = lazyWithRetry(() =>
   import('./pages/InfoPages').then((m) => ({ default: m.NotFoundPage })),
 );
 
 function RouteLoadingFallback() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-      <div className="h-8 w-48 rounded-lg bg-slate-800/80 animate-pulse mb-6" />
+      <div className="h-8 w-48 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 animate-pulse mb-6" />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {[0, 1, 2].map((i) => (
           <div key={i} className="h-64 rounded-2xl glass-surface animate-pulse" />
@@ -74,7 +157,9 @@ function AppRoutes() {
 
   return (
     <Layout>
-      <Suspense fallback={<RouteLoadingFallback />}>{content}</Suspense>
+      <RouteErrorBoundary>
+        <Suspense fallback={<RouteLoadingFallback />}>{content}</Suspense>
+      </RouteErrorBoundary>
     </Layout>
   );
 }
@@ -90,3 +175,4 @@ export default function App() {
     </SiteConfigProvider>
   );
 }
+

@@ -456,13 +456,16 @@ export function HeroScene3D({
 
     const width = container.clientWidth || 560;
     const height = container.clientHeight || 460;
+    const isMobileViewport = width < 640;
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobileViewport ? 1.25 : 1.5),
+    );
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = !isSoftwareGl && !isMobileViewport;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -653,8 +656,43 @@ export function HeroScene3D({
 
     let frameId = 0;
     let disposed = false;
+    let isInView = true;
+    let isTabVisible = document.visibilityState !== 'hidden';
+    let loopRunning = false;
     let elapsed = 0;
     let lastTime = performance.now();
+
+    const scheduleNext = () => {
+      if (disposed || !isInView || !isTabVisible) {
+        loopRunning = false;
+        return;
+      }
+      loopRunning = true;
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    };
+
+    const resumeLoop = () => {
+      if (disposed || loopRunning || !isInView || !isTabVisible) return;
+      lastTime = performance.now();
+      loopRunning = true;
+      tick();
+    };
+
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        isInView = entries[0]?.isIntersecting ?? true;
+        if (isInView && isTabVisible) resumeLoop();
+      },
+      { threshold: 0.02 },
+    );
+    intersectionObserver.observe(container);
+
+    const onVisibilityChange = () => {
+      isTabVisible = document.visibilityState !== 'hidden';
+      if (isInView && isTabVisible) resumeLoop();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -674,7 +712,10 @@ export function HeroScene3D({
     }
 
     const tick = () => {
-      if (disposed) return;
+      if (disposed || !isInView || !isTabVisible) {
+        loopRunning = false;
+        return;
+      }
       const now = performance.now();
       const delta = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
@@ -742,10 +783,10 @@ export function HeroScene3D({
 
       renderer.render(scene, camera);
 
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
+      scheduleNext();
     };
 
+    loopRunning = true;
     tick();
 
     return () => {
@@ -754,6 +795,8 @@ export function HeroScene3D({
       cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
       window.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      intersectionObserver.disconnect();
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

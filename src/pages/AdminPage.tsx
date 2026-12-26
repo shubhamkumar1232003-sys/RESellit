@@ -3,6 +3,8 @@ import {
   Activity,
   Check,
   Edit3,
+  Eye,
+  EyeOff,
   Plus,
   RefreshCw,
   Search,
@@ -69,8 +71,14 @@ export function AdminPage() {
     college: 'RESellit Moderation',
     email: '',
     password: '',
+    passcode: '',
   });
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [adminAccessMode, setAdminAccessMode] = useState<'unlock' | 'link'>('unlock');
+  const [linkPanelOpen, setLinkPanelOpen] = useState(false);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -138,8 +146,13 @@ export function AdminPage() {
         body: JSON.stringify(claimForm),
       });
       setSession(res.token, res.user);
-      setAdminStatus({ hasEnvPasscode: false, claimed: true });
-      notify('Administrator account claimed and locked.');
+      setAdminStatus((prev) => ({
+        hasEnvPasscode: prev?.hasEnvPasscode ?? false,
+        claimed: true,
+      }));
+      setLinkPanelOpen(false);
+      notify('Administrator email & password linked permanently in Supabase.');
+      void loadCoreData();
     } catch (err) {
       notifyError(err instanceof Error ? err.message : 'Could not claim admin access.');
     }
@@ -208,7 +221,7 @@ export function AdminPage() {
   if (authLoading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-6">
-        <div className="h-8 w-64 rounded-lg bg-slate-800/80 animate-pulse" />
+        <div className="h-8 w-64 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 animate-pulse" />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="h-28 rounded-2xl glass-surface animate-pulse" />
@@ -224,38 +237,142 @@ export function AdminPage() {
         <div className="rounded-2xl glass-surface-elevated p-6 sm:p-8 space-y-5">
           <div className="flex items-center gap-2.5 text-accent">
             <ShieldCheck className="w-5 h-5" />
-            <h1 className="font-display text-xl font-bold text-white">Super Admin Access</h1>
+            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">Super Admin Access</h1>
           </div>
 
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
               {error}
             </div>
           )}
 
           {adminStatus?.hasEnvPasscode ? (
-            <form onSubmit={handleUnlock} className="space-y-4">
-              <p className="text-xs text-slate-400">
-                Enter your configured administrator passcode to unlock moderation and CMS controls.
-              </p>
-              <input
-                required
-                type="password"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Administrator passcode"
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
-              />
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-accent text-sm font-semibold cursor-pointer"
-              >
-                Unlock Admin Console
-              </button>
-            </form>
+            <div className="space-y-4">
+              {!adminStatus.claimed && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    aria-pressed={adminAccessMode === 'unlock'}
+                    onClick={() => {
+                      setAdminAccessMode('unlock');
+                      setError(null);
+                    }}
+                    className={`py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                      adminAccessMode === 'unlock'
+                        ? 'bg-accent'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Passcode Unlock
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={adminAccessMode === 'link'}
+                    onClick={() => {
+                      setAdminAccessMode('link');
+                      setError(null);
+                    }}
+                    className={`py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                      adminAccessMode === 'link'
+                        ? 'bg-accent'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Link Email &amp; Password
+                  </button>
+                </div>
+              )}
+
+              {adminAccessMode === 'link' && !adminStatus.claimed ? (
+                <form onSubmit={handleClaim} className="space-y-3.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Verify your server <span className="font-mono font-semibold text-slate-900 dark:text-slate-200">ADMIN_PASSCODE</span> once to permanently link your own Email &amp; Password as Super Admin in Supabase. After this, you can sign in normally on the Sign In page.
+                  </p>
+                  <div className="relative">
+                    <input
+                      required
+                      type={showPasscode ? 'text' : 'password'}
+                      value={claimForm.passcode}
+                      onChange={(e) => setClaimForm((f) => ({ ...f, passcode: e.target.value }))}
+                      placeholder="Server ADMIN_PASSCODE"
+                      className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 pr-10 text-sm text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasscode((v) => !v)}
+                      aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                      className="no-3d-lift absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <input
+                    required
+                    type="text"
+                    value={claimForm.fullName}
+                    onChange={(e) => setClaimForm((f) => ({ ...f, fullName: e.target.value }))}
+                    placeholder="Admin full name"
+                    className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                  />
+                  <input
+                    required
+                    type="email"
+                    value={claimForm.email}
+                    onChange={(e) => setClaimForm((f) => ({ ...f, email: e.target.value }))}
+                    placeholder="Your Admin Email (e.g. Gmail)"
+                    className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                  />
+                  <input
+                    required
+                    type="password"
+                    minLength={8}
+                    value={claimForm.password}
+                    onChange={(e) => setClaimForm((f) => ({ ...f, password: e.target.value }))}
+                    placeholder="Account password (min 8 chars)"
+                    className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 rounded-xl bg-accent text-sm font-semibold cursor-pointer"
+                  >
+                    Link &amp; Open Admin Console
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleUnlock} className="space-y-4">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Enter your server <span className="font-mono font-semibold text-slate-900 dark:text-slate-200">ADMIN_PASSCODE</span> secret (not your student email/password). To use Email &amp; Password login instead, switch to <span className="font-semibold text-slate-900 dark:text-slate-200">Link Email &amp; Password</span> above.
+                  </p>
+                  <div className="relative">
+                    <input
+                      required
+                      type={showPasscode ? 'text' : 'password'}
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value)}
+                      placeholder="Server ADMIN_PASSCODE"
+                      className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 pr-10 text-sm text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasscode((v) => !v)}
+                      aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                      className="no-3d-lift absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 rounded-xl bg-accent text-sm font-semibold cursor-pointer"
+                  >
+                    Unlock Admin Console
+                  </button>
+                </form>
+              )}
+            </div>
           ) : adminStatus && !adminStatus.claimed ? (
             <form onSubmit={handleClaim} className="space-y-4">
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 First-run setup: claim the sole administrator account for this RESellit instance.
                 Once claimed, this bootstrap form locks permanently.
               </p>
@@ -265,7 +382,7 @@ export function AdminPage() {
                 value={claimForm.fullName}
                 onChange={(e) => setClaimForm((f) => ({ ...f, fullName: e.target.value }))}
                 placeholder="Admin full name"
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
               />
               <input
                 required
@@ -273,7 +390,7 @@ export function AdminPage() {
                 value={claimForm.email}
                 onChange={(e) => setClaimForm((f) => ({ ...f, email: e.target.value }))}
                 placeholder="Admin email"
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
               />
               <input
                 required
@@ -282,7 +399,7 @@ export function AdminPage() {
                 value={claimForm.password}
                 onChange={(e) => setClaimForm((f) => ({ ...f, password: e.target.value }))}
                 placeholder="Choose password (min 8 characters)"
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
               />
               <button
                 type="submit"
@@ -293,8 +410,8 @@ export function AdminPage() {
             </form>
           ) : user ? (
             <div className="space-y-4">
-              <p className="text-sm text-amber-200 leading-relaxed">
-                You are currently signed in as <span className="font-semibold text-white">{user.email}</span> (Student account).
+              <p className="text-sm text-amber-900 dark:text-amber-200 leading-relaxed">
+                You are currently signed in as <span className="font-semibold text-slate-900 dark:text-white">{user.email}</span> (Student account).
                 Please sign out and sign in with your administrator account to access Super Admin controls.
               </p>
               <button
@@ -310,7 +427,7 @@ export function AdminPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              <p className="text-sm text-slate-400">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
                 Sign in with your administrator account to access moderation, analytics, CMS, and
                 developer profile controls. Privileges are verified strictly on the server.
               </p>
@@ -368,8 +485,8 @@ export function AdminPage() {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-7">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-bold text-white">RESellit Super Admin</h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">RESellit Super Admin</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             Server-verified RBAC console for marketplace moderation, analytics, CMS, and INR settings.
           </p>
         </div>
@@ -383,18 +500,19 @@ export function AdminPage() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex overflow-x-auto lg:flex-wrap gap-1.5 bg-[#0C1220] border border-slate-800 rounded-xl p-1">
+      <div className="flex overflow-x-auto lg:flex-wrap gap-1.5 bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 rounded-xl p-1">
         {tabs.map((item) => (
           <button
             key={item.id}
             type="button"
+            aria-pressed={tab === item.id}
             onClick={() => {
               setTab(item.id);
               setError(null);
               setInfo(null);
             }}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              tab === item.id ? 'bg-accent' : 'text-slate-400 hover:text-white'
+              tab === item.id ? 'bg-accent font-semibold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             {item.label}
@@ -403,7 +521,7 @@ export function AdminPage() {
       </div>
 
       {info && (
-        <div className="rounded-xl border border-[#B8FF2C]/40 bg-[#B8FF2C]/10 p-3 text-sm text-[#E5FFB0] flex items-center justify-between">
+        <div className="rounded-xl border border-[#B8FF2C]/40 bg-[#B8FF2C]/10 p-3 text-sm text-slate-900 dark:text-[#E5FFB0] flex items-center justify-between">
           <span>{info}</span>
           <button type="button" onClick={() => setInfo(null)} className="cursor-pointer">
             <X className="w-4 h-4" />
@@ -411,11 +529,84 @@ export function AdminPage() {
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-sm text-rose-200 flex items-center justify-between">
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-sm text-rose-800 dark:text-rose-200 flex items-center justify-between">
           <span>{error}</span>
           <button type="button" onClick={() => setError(null)} className="cursor-pointer">
             <X className="w-4 h-4" />
           </button>
+        </div>
+      )}
+
+      {adminStatus && !adminStatus.claimed && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+              <strong className="block text-sm font-semibold text-slate-900 dark:text-white">
+                Permanent Admin Email &amp; Password abhi link nahi hai
+              </strong>
+              Abhi aap temporary passcode session par hain. Apna Gmail aur password ek baar link kar dein taaki hamesha normal login kaam kare.
+            </div>
+            <button
+              type="button"
+              onClick={() => setLinkPanelOpen((v) => !v)}
+              className="self-start sm:self-auto px-4 py-2 rounded-xl text-xs font-semibold bg-accent whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {linkPanelOpen ? 'Close Form' : 'Set Admin Email & Password'}
+            </button>
+          </div>
+          {linkPanelOpen && (
+            <form onSubmit={handleClaim} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-amber-500/30">
+              <input
+                required
+                type={showPasscode ? 'text' : 'password'}
+                value={claimForm.passcode}
+                onChange={(e) => setClaimForm((f) => ({ ...f, passcode: e.target.value }))}
+                placeholder="Server ADMIN_PASSCODE"
+                className="rounded-xl bg-white dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                required
+                type="text"
+                value={claimForm.fullName}
+                onChange={(e) => setClaimForm((f) => ({ ...f, fullName: e.target.value }))}
+                placeholder="Admin full name"
+                className="rounded-xl bg-white dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                required
+                type="email"
+                value={claimForm.email}
+                onChange={(e) => setClaimForm((f) => ({ ...f, email: e.target.value }))}
+                placeholder="Your Email (e.g. Gmail)"
+                className="rounded-xl bg-white dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                required
+                type="password"
+                minLength={8}
+                value={claimForm.password}
+                onChange={(e) => setClaimForm((f) => ({ ...f, password: e.target.value }))}
+                placeholder="New Admin Password (8+ chars)"
+                className="rounded-xl bg-white dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+              <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-accent text-xs font-semibold cursor-pointer"
+                >
+                  Save Permanent Admin Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((v) => !v)}
+                  className="text-xs text-slate-700 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {showPasscode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showPasscode ? 'Hide Passcode' : 'Show Passcode'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 
@@ -434,8 +625,8 @@ export function AdminPage() {
               { label: 'New Users (7d)', value: overview.metrics.newRegistrations },
             ].map((m) => (
               <div key={m.label} className="rounded-2xl glass-surface p-5">
-                <p className="text-xs text-slate-400">{m.label}</p>
-                <p className="font-mono text-3xl font-bold text-white mt-2 tabular-nums">
+                <p className="text-xs text-slate-600 dark:text-slate-400">{m.label}</p>
+                <p className="font-mono text-3xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums">
                   {m.value}
                 </p>
               </div>
@@ -445,7 +636,7 @@ export function AdminPage() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 rounded-2xl glass-surface p-6 space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-lg font-semibold text-white">
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                   Active Listings by Category
                 </h2>
                 <span className="font-mono text-xs text-accent tabular-nums">
@@ -459,10 +650,10 @@ export function AdminPage() {
                   return (
                     <div key={cat.slug} className="space-y-1.5">
                       <div className="flex justify-between text-xs">
-                        <span className="text-slate-300">{cat.name}</span>
-                        <span className="font-mono text-slate-400 tabular-nums">{cat.count}</span>
+                        <span className="text-slate-700 dark:text-slate-300">{cat.name}</span>
+                        <span className="font-mono text-slate-600 dark:text-slate-400 tabular-nums">{cat.count}</span>
                       </div>
-                      <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                         <div
                           className="h-full bg-accent rounded-full transition-all"
                           style={{ width: `${pct}%` }}
@@ -475,17 +666,17 @@ export function AdminPage() {
             </div>
 
             <div className="rounded-2xl glass-surface p-6 space-y-4">
-              <h2 className="font-display text-lg font-semibold text-white inline-flex items-center gap-2">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white inline-flex items-center gap-2">
                 <Activity className="w-4 h-4 text-accent" /> Recent Activity
               </h2>
               {overview.recentActivity.length === 0 ? (
-                <p className="text-xs text-slate-400">No admin actions recorded yet.</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">No admin actions recorded yet.</p>
               ) : (
                 <div className="space-y-3">
                   {overview.recentActivity.slice(0, 6).map((a) => (
-                    <div key={a.id} className="border-b border-slate-800/70 pb-2.5 last:border-0">
-                      <p className="text-xs font-medium text-white">{a.action}</p>
-                      <p className="text-[11px] text-slate-400 truncate">{a.details}</p>
+                    <div key={a.id} className="border-b border-slate-200/70 dark:border-slate-800/70 pb-2.5 last:border-0">
+                      <p className="text-xs font-medium text-slate-900 dark:text-white">{a.action}</p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">{a.details}</p>
                       <p className="text-[10px] text-slate-500 mt-0.5">
                         {a.adminName} · {formatRelativeTime(a.createdAt)}
                       </p>
@@ -503,19 +694,19 @@ export function AdminPage() {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-600 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="Search by name, email, or college..."
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 pl-10 pr-4 py-2.5 text-sm text-white"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-white"
               />
             </div>
             <select
               value={userFilter}
               onChange={(e) => setUserFilter(e.target.value as typeof userFilter)}
-              className="rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+              className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
             >
               <option value="all">All Users</option>
               <option value="active">Active Only</option>
@@ -525,15 +716,15 @@ export function AdminPage() {
             <button
               type="button"
               onClick={() => void loadCoreData()}
-              className="px-3.5 py-2.5 rounded-xl border border-slate-700 bg-[#0C1220] text-sm text-slate-200 hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-[#0C1220] text-sm text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <RefreshCw className="w-4 h-4" /> Refresh
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
             <span>
-              Total: <strong className="text-white font-mono">{users.length}</strong>
+              Total: <strong className="text-slate-900 dark:text-white font-mono">{users.length}</strong>
             </span>
             <span>
               Students:{' '}
@@ -543,18 +734,18 @@ export function AdminPage() {
             </span>
             <span>
               Admins:{' '}
-              <strong className="text-white font-mono">
+              <strong className="text-slate-900 dark:text-white font-mono">
                 {users.filter((u) => u.role === 'admin').length}
               </strong>
             </span>
             <span>
-              Showing: <strong className="text-white font-mono">{filteredUsers.length}</strong>
+              Showing: <strong className="text-slate-900 dark:text-white font-mono">{filteredUsers.length}</strong>
             </span>
           </div>
 
           <div className="rounded-2xl glass-surface overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="border-b border-slate-800 text-xs text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="px-5 py-3.5 font-medium">Name</th>
                   <th className="px-5 py-3.5 font-medium">College</th>
@@ -564,57 +755,104 @@ export function AdminPage() {
                   <th className="px-5 py-3.5 font-medium text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                 {filteredUsers.map((u) => (
                   <tr key={u.id}>
-                    <td className="px-5 py-3.5 text-white font-medium">
+                    <td className="px-5 py-3.5 text-slate-900 dark:text-white font-medium">
                       <p>
                         {u.fullName}{' '}
-                        {u.isDemo && <span className="text-xs text-indigo-300">(Demo)</span>}
+                        {u.isDemo && <span className="text-xs text-indigo-700 dark:text-indigo-300">(Demo)</span>}
                       </p>
-                      <p className="text-xs text-slate-400 font-normal">{u.email}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 font-normal">{u.email}</p>
                     </td>
-                    <td className="px-5 py-3.5 text-slate-400">{u.college}</td>
-                    <td className="px-5 py-3.5 text-slate-300 capitalize">{u.role}</td>
-                    <td className="px-5 py-3.5 font-mono tabular-nums text-slate-300">
+                    <td className="px-5 py-3.5 text-slate-600 dark:text-slate-400">{u.college}</td>
+                    <td className="px-5 py-3.5 text-slate-700 dark:text-slate-300 capitalize">{u.role}</td>
+                    <td className="px-5 py-3.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {u.listingsCount}
                     </td>
                     <td className="px-5 py-3.5 text-xs">
-                      <span className={u.suspended ? 'text-rose-300' : 'text-accent'}>
+                      <span className={u.suspended ? 'text-rose-700 dark:text-rose-300' : 'text-accent'}>
                         {u.suspended ? 'Suspended' : 'Active'}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
                       {u.id !== user.id && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const res = await apiRequest<{ user: SelfUser }>(
-                                `/api/admin/users/${u.id}`,
-                                {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({ suspended: !u.suspended }),
-                                },
-                              );
-                              setUsers((prev) =>
-                                prev.map((item) =>
-                                  item.id === u.id ? { ...item, ...res.user } : item,
-                                ),
-                              );
-                              notify(
-                                res.user.suspended
-                                  ? `${u.fullName} suspended.`
-                                  : `${u.fullName} reactivated.`,
-                              );
-                            } catch (err) {
-                              notifyError(err instanceof Error ? err.message : 'Action failed.');
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-200 hover:bg-slate-800 cursor-pointer"
-                        >
-                          {u.suspended ? 'Reactivate' : 'Suspend'}
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await apiRequest<{ user: SelfUser }>(
+                                  `/api/admin/users/${u.id}`,
+                                  {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ suspended: !u.suspended }),
+                                  },
+                                );
+                                setUsers((prev) =>
+                                  prev.map((item) =>
+                                    item.id === u.id ? { ...item, ...res.user } : item,
+                                  ),
+                                );
+                                notify(
+                                  res.user.suspended
+                                    ? `${u.fullName} suspended.`
+                                    : `${u.fullName} reactivated.`,
+                                );
+                              } catch (err) {
+                                notifyError(err instanceof Error ? err.message : 'Action failed.');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            {u.suspended ? 'Reactivate' : 'Suspend'}
+                          </button>
+                          {u.role !== 'admin' && (
+                            confirmDeleteUserId === u.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={deletingUserId === u.id}
+                                  onClick={async () => {
+                                    setDeletingUserId(u.id);
+                                    try {
+                                      await apiRequest(`/api/admin/users/${u.id}`, {
+                                        method: 'DELETE',
+                                      });
+                                      setUsers((prev) => prev.filter((item) => item.id !== u.id));
+                                      setConfirmDeleteUserId(null);
+                                      notify(`Deleted ${u.fullName} permanently.`);
+                                      void loadCoreData();
+                                    } catch (err) {
+                                      notifyError(err instanceof Error ? err.message : 'Delete failed.');
+                                    } finally {
+                                      setDeletingUserId(null);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-500 text-white hover:bg-rose-600 disabled:opacity-60 cursor-pointer"
+                                >
+                                  {deletingUserId === u.id ? 'Deleting...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUserId(null)}
+                                  className="px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteUserId(u.id)}
+                                title={`Delete ${u.fullName}`}
+                                className="px-2.5 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Delete
+                              </button>
+                            )
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -630,19 +868,19 @@ export function AdminPage() {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-600 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={productSearch}
                 onChange={(e) => setProductSearch(e.target.value)}
                 placeholder="Search listings, sellers, or categories..."
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 pl-10 pr-4 py-2.5 text-sm text-white"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-white"
               />
             </div>
             <select
               value={productStatusFilter}
               onChange={(e) => setProductStatusFilter(e.target.value as typeof productStatusFilter)}
-              className="rounded-xl bg-[#0C1220] border border-slate-700 px-3.5 py-2.5 text-sm text-white"
+              className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
             >
               <option value="all">All Statuses</option>
               <option value="pending">Pending</option>
@@ -656,7 +894,7 @@ export function AdminPage() {
 
           <div className="rounded-2xl glass-surface overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="border-b border-slate-800 text-xs text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
                 <tr>
                   <th className="px-5 py-3.5 font-medium">Listing</th>
                   <th className="px-5 py-3.5 font-medium">Seller</th>
@@ -665,20 +903,20 @@ export function AdminPage() {
                   <th className="px-5 py-3.5 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                 {filteredProducts.map((p) => (
                   <tr key={p.id}>
-                    <td className="px-5 py-3.5 text-white font-medium max-w-xs">
+                    <td className="px-5 py-3.5 text-slate-900 dark:text-white font-medium max-w-xs">
                       <p className="truncate">{p.title}</p>
-                      <p className="text-xs text-slate-400 font-normal">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 font-normal">
                         {p.categoryName} {p.isFeatured ? '· Featured' : ''}
                       </p>
                     </td>
-                    <td className="px-5 py-3.5 text-slate-400">{p.seller.fullName}</td>
+                    <td className="px-5 py-3.5 text-slate-600 dark:text-slate-400">{p.seller.fullName}</td>
                     <td className="px-5 py-3.5 font-mono tabular-nums text-accent">
                       {formatCurrency(p.price, p.currency)}
                     </td>
-                    <td className="px-5 py-3.5 text-xs capitalize text-slate-300">{p.status}</td>
+                    <td className="px-5 py-3.5 text-xs capitalize text-slate-700 dark:text-slate-300">{p.status}</td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="flex justify-end items-center gap-1.5 flex-wrap">
                         <button
@@ -690,7 +928,7 @@ export function AdminPage() {
                           className={`p-1.5 rounded-lg border cursor-pointer ${
                             p.isFeatured
                               ? 'border-[#B8FF2C]/60 text-accent bg-[#B8FF2C]/10'
-                              : 'border-slate-700 text-slate-400 hover:text-white'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                           }`}
                         >
                           <Star className="w-3.5 h-3.5" fill={p.isFeatured ? 'currentColor' : 'none'} />
@@ -700,7 +938,7 @@ export function AdminPage() {
                             type="button"
                             onClick={() => updateProductStatus(p.id, 'active')}
                             title="Approve / Activate"
-                            className="p-1.5 rounded-lg border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15 cursor-pointer"
+                            className="p-1.5 rounded-lg border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 cursor-pointer"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -712,7 +950,7 @@ export function AdminPage() {
                               setRejectTarget(p);
                               setRejectReason(p.rejectionReason || '');
                             }}
-                            className="px-2.5 py-1.5 rounded-lg text-xs border border-amber-500/40 text-amber-200 hover:bg-amber-500/10 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg text-xs border border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/10 cursor-pointer"
                           >
                             Reject
                           </button>
@@ -721,7 +959,7 @@ export function AdminPage() {
                           type="button"
                           onClick={() => navigate(`/sell?edit=${p.id}`)}
                           title="Edit listing"
-                          className="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                          className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
@@ -730,7 +968,7 @@ export function AdminPage() {
                           onClick={() =>
                             updateProductStatus(p.id, p.status === 'archived' ? 'active' : 'archived')
                           }
-                          className="px-2.5 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           {p.status === 'archived' ? 'Unarchive' : 'Archive'}
                         </button>
@@ -743,7 +981,7 @@ export function AdminPage() {
                             void loadCoreData();
                           }}
                           aria-label="Delete listing permanently"
-                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -764,7 +1002,7 @@ export function AdminPage() {
       {tab === 'reports' && (
         <div className="space-y-3">
           {reports.length === 0 ? (
-            <div className="rounded-2xl glass-surface p-10 text-center text-sm text-slate-400">
+            <div className="rounded-2xl glass-surface p-10 text-center text-sm text-slate-600 dark:text-slate-400">
               No moderation reports submitted yet.
             </div>
           ) : (
@@ -772,15 +1010,15 @@ export function AdminPage() {
               <div key={r.id} className="rounded-2xl glass-surface p-5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="space-y-1">
-                    <p className="text-sm font-semibold text-white">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
                       {r.reason} ·{' '}
-                      <span className="text-slate-400 font-normal">{r.targetLabel}</span>
+                      <span className="text-slate-600 dark:text-slate-400 font-normal">{r.targetLabel}</span>
                     </p>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       Reported by {r.reporterName} · Status:{' '}
                       <span className="capitalize text-slate-200">{r.status}</span>
                     </p>
-                    {r.details && <p className="text-xs text-slate-300">{r.details}</p>}
+                    {r.details && <p className="text-xs text-slate-700 dark:text-slate-300">{r.details}</p>}
                   </div>
                   <div className="flex flex-wrap gap-2 shrink-0">
                     <button
@@ -794,7 +1032,7 @@ export function AdminPage() {
                       <button
                         type="button"
                         onClick={() => handleModerateReport(r, 'resolved', 'remove_product')}
-                        className="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-200 hover:bg-rose-500/15 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-800 dark:text-rose-200 hover:bg-rose-500/15 cursor-pointer"
                       >
                         Remove Product
                       </button>
@@ -803,7 +1041,7 @@ export function AdminPage() {
                       <button
                         type="button"
                         onClick={() => handleModerateReport(r, 'resolved', 'suspend_user')}
-                        className="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-200 hover:bg-rose-500/15 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-800 dark:text-rose-200 hover:bg-rose-500/15 cursor-pointer"
                       >
                         Suspend User
                       </button>
@@ -811,7 +1049,7 @@ export function AdminPage() {
                     <button
                       type="button"
                       onClick={() => handleModerateReport(r, 'dismissed')}
-                      className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-300 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
                     >
                       Dismiss
                     </button>
@@ -824,7 +1062,7 @@ export function AdminPage() {
                   onChange={(e) =>
                     setReportNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
                   }
-                  className="w-full rounded-lg bg-[#0C1220] border border-slate-800 px-3 py-1.5 text-xs text-white"
+                  className="w-full rounded-lg bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
                 />
               </div>
             ))
@@ -842,7 +1080,7 @@ export function AdminPage() {
       {tab === 'logs' && (
         <div className="rounded-2xl glass-surface overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="border-b border-slate-800 text-xs text-slate-400">
+            <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
               <tr>
                 <th className="px-5 py-3.5 font-medium">Action</th>
                 <th className="px-5 py-3.5 font-medium">Details</th>
@@ -850,10 +1088,10 @@ export function AdminPage() {
                 <th className="px-5 py-3.5 font-medium">Time</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
               {logs.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-8 text-center text-xs text-slate-400">
+                  <td colSpan={4} className="px-5 py-8 text-center text-xs text-slate-600 dark:text-slate-400">
                     No activity logs recorded yet.
                   </td>
                 </tr>
@@ -861,8 +1099,8 @@ export function AdminPage() {
                 logs.map((l) => (
                   <tr key={l.id}>
                     <td className="px-5 py-3 text-xs font-mono text-accent">{l.action}</td>
-                    <td className="px-5 py-3 text-xs text-slate-300">{l.details}</td>
-                    <td className="px-5 py-3 text-xs text-slate-400">{l.adminName}</td>
+                    <td className="px-5 py-3 text-xs text-slate-700 dark:text-slate-300">{l.details}</td>
+                    <td className="px-5 py-3 text-xs text-slate-600 dark:text-slate-400">{l.adminName}</td>
                     <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">
                       {formatRelativeTime(l.createdAt)}
                     </td>
@@ -878,8 +1116,8 @@ export function AdminPage() {
       {rejectTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-2xl glass-surface-elevated p-6 space-y-4">
-            <h3 className="font-display text-lg font-semibold text-white">Reject Listing</h3>
-            <p className="text-xs text-slate-400">
+            <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">Reject Listing</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Provide a clear reason for rejecting &ldquo;{rejectTarget.title}&rdquo;. The seller
               will receive this note in their dashboard.
             </p>
@@ -888,13 +1126,13 @@ export function AdminPage() {
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="e.g., Photos are blurry or item violates campus guidelines."
-              className="w-full rounded-xl bg-[#0C1220] border border-slate-700 p-3 text-sm text-white"
+              className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 p-3 text-sm text-slate-900 dark:text-white"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRejectTarget(null)}
-                className="px-4 py-2 rounded-lg text-xs text-slate-300 hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Cancel
               </button>

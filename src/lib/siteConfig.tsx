@@ -15,7 +15,7 @@ const FALLBACK_CONFIG: SiteConfig = {
     tagline: 'Buy Smart. Sell Easy.',
     logoUrl: '',
     faviconUrl: '',
-    contactEmail: 'support@resellit.campus',
+    contactEmail: 'shubhamkumar1232003@gmail.com',
     contactPhone: '',
     collegeInfo: 'Built for Indian College Campuses',
     defaultCurrency: 'INR',
@@ -31,8 +31,8 @@ const FALLBACK_CONFIG: SiteConfig = {
     footerDescription:
       'Buy Smart. Sell Easy. A trusted campus marketplace built for Indian college students.',
     footerCopyright: 'RESellit. Built for campus communities.',
-    socialGithub: '',
-    socialLinkedin: '',
+    socialGithub: 'https://github.com/shubhamkumar1232003-sys',
+    socialLinkedin: 'https://www.linkedin.com/in/shubham-kumar-bb24a1326',
     socialTwitter: '',
     socialInstagram: '',
     importantLinks: [

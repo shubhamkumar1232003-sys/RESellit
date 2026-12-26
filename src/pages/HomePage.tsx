@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BookOpen,
   Cpu,
-  ExternalLink,
   FileText,
   Flag,
   GraduationCap,
@@ -16,6 +15,7 @@ import {
   ShieldCheck,
   Trophy,
 } from 'lucide-react';
+import { DeveloperDirectory } from '../components/DeveloperDirectory';
 import { HeroScene3D } from '../components/HeroScene3D';
 import { ProductCard } from '../components/ProductCard';
 import { apiRequest } from '../lib/api';
@@ -132,7 +132,7 @@ export function HomePage() {
                   accentColorHex={accentHex}
                 />
               ) : (
-                <div className="aspect-[4/3] rounded-3xl overflow-hidden border border-slate-700/60">
+                <div className="aspect-[4/3] rounded-3xl overflow-hidden border border-slate-300/60 dark:border-slate-700/60">
                   <img
                     src={hp.heroImageUrl}
                     alt={hp.heroHeading}
@@ -208,7 +208,7 @@ export function HomePage() {
                 )}
               </div>
               {banner.imageUrl && (
-                <div className="md:col-span-5 min-h-[200px] bg-slate-900">
+                <div className="md:col-span-5 min-h-[200px] bg-slate-100 dark:bg-slate-900">
                   <img
                     src={banner.imageUrl}
                     alt={banner.heading}
@@ -286,7 +286,7 @@ export function HomePage() {
     featured: hp.showFeaturedSection ? (
       <section key="featured" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {error && (
-          <div className="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+          <div className="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200">
             {error}
           </div>
         )}
@@ -453,83 +453,16 @@ export function HomePage() {
     developer:
       hp.showDeveloperSection && config.developers.length > 0 ? (
         <section key="developer" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="pt-12 border-t border-slate-200 dark:border-slate-800/80 space-y-8">
-            <div>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
-                Meet the Developer
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 mt-2">
-                The builder behind {settings.siteName}.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-6">
-              {config.developers.map((dev) => (
-                <div
-                  key={dev.id}
-                  className="rounded-3xl glass-surface p-6 sm:p-8 flex flex-col md:flex-row gap-8 items-start"
-                >
-                  {dev.photoUrl ? (
-                    <img
-                      src={dev.photoUrl}
-                      alt={dev.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-24 h-24 sm:w-36 sm:h-36 rounded-2xl object-cover shrink-0 border border-slate-700/60"
-                    />
-                  ) : (
-                    <div className="w-24 h-24 sm:w-36 sm:h-36 rounded-2xl bg-slate-800/80 flex items-center justify-center shrink-0 font-display text-3xl sm:text-4xl font-bold text-accent">
-                      {dev.fullName.charAt(0).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="space-y-4 flex-1 min-w-0">
-                    <div>
-                      <h3 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                        {dev.fullName}
-                      </h3>
-                      {dev.designation && (
-                        <p className="text-sm text-accent mt-0.5">{dev.designation}</p>
-                      )}
-                    </div>
-                    {dev.shortIntro && (
-                      <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-                        {dev.shortIntro}
-                      </p>
-                    )}
-                    {dev.biography && (
-                      <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
-                        {dev.biography}
-                      </p>
-                    )}
-                    {dev.skills.length > 0 && (
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {dev.skills.join(' · ')}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-4 text-xs font-medium">
-                      {dev.githubUrl && (
-                        <a href={dev.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-                          GitHub <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                      {dev.linkedinUrl && (
-                        <a href={dev.linkedinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-                          LinkedIn <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                      {dev.portfolioUrl && (
-                        <a href={dev.portfolioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-                          Portfolio <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                      {dev.email && (
-                        <a href={`mailto:${dev.email}`} className="text-slate-600 dark:text-slate-300 hover:underline">
-                          {dev.email}
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="pt-12 border-t border-slate-200 dark:border-slate-800/80">
+            <DeveloperDirectory
+              developers={config.developers}
+              heading={config.developers.length > 1 ? 'Meet the Developers' : 'Meet the Developer'}
+              subheading={
+                config.developers.length > 1
+                  ? `Click any arrow below to expand a developer profile behind ${settings.siteName}.`
+                  : `The builder behind ${settings.siteName}.`
+              }
+            />
           </div>
         </section>
       ) : null,

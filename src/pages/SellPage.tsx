@@ -70,7 +70,7 @@ export function SellPage() {
   if (authLoading) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-16 space-y-6">
-        <div className="h-8 w-56 rounded-lg bg-slate-800/80 animate-pulse" />
+        <div className="h-8 w-56 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 animate-pulse" />
         <div className="h-72 rounded-2xl glass-surface animate-pulse" />
       </div>
     );
@@ -79,8 +79,8 @@ export function SellPage() {
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
-        <h1 className="font-display text-3xl font-bold text-white">Sign in to list an item</h1>
-        <p className="text-sm text-slate-400">
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">Sign in to list an item</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
           Create a student account or sign in to publish listings, upload images, and chat safely
           with buyers on your campus.
         </p>
@@ -199,10 +199,10 @@ export function SellPage() {
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
       <div>
-        <h1 className="font-display text-3xl font-bold text-white">
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
           {editId ? 'Edit Listing' : 'Sell an Item on RESellit'}
         </h1>
-        <p className="text-sm text-slate-400 mt-2">
+        <p className="text-sm text-slate-600 dark:text-slate-400 mt-2">
           Complete the four short steps below to publish directly to your campus marketplace.
         </p>
       </div>
@@ -218,15 +218,16 @@ export function SellPage() {
           <button
             key={item.n}
             type="button"
+            aria-pressed={step === item.n}
             onClick={() => {
               if (item.n < step || validateStep(step)) setStep(item.n);
             }}
             className={`py-2 sm:py-2.5 px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-medium transition-colors border cursor-pointer whitespace-nowrap truncate ${
               step === item.n
-                ? 'bg-accent border-transparent'
+                ? 'bg-accent border-transparent font-semibold'
                 : step > item.n
-                  ? 'bg-slate-800/80 text-white border-slate-700'
-                  : 'bg-[#0C1220] text-slate-500 border-slate-800'
+                  ? 'bg-slate-200/80 dark:bg-slate-800/80 text-slate-900 dark:text-white border-slate-300 dark:border-slate-700'
+                  : 'bg-slate-100 dark:bg-[#0C1220] text-slate-500 border-slate-200 dark:border-slate-800'
             }`}
           >
             {item.n}. {item.label}
@@ -236,7 +237,7 @@ export function SellPage() {
 
       <div className="rounded-2xl glass-surface-elevated p-6 sm:p-8 space-y-6">
         {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-sm text-rose-200">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-sm text-rose-800 dark:text-rose-200">
             {error}
           </div>
         )}
@@ -244,22 +245,22 @@ export function SellPage() {
         {step === 1 && (
           <div className="space-y-5">
             <div className="space-y-2">
-              <label className="text-sm font-medium text-slate-200 block">Product Title</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Product Title</label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g., Casio fx-991EX Scientific Calculator"
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium text-slate-200 block">Category</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Category</label>
               <select
                 value={categorySlug}
                 onChange={(e) => setCategorySlug(e.target.value)}
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
               >
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.slug}>
@@ -270,13 +271,13 @@ export function SellPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium text-slate-200 block">Description</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Description</label>
               <textarea
                 rows={5}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Mention specs, usage history, accessories included, and why you're selling."
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
               />
             </div>
           </div>
@@ -286,7 +287,7 @@ export function SellPage() {
           <div className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-200 block">Selling Price (INR ₹)</label>
+                <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Selling Price (INR ₹)</label>
                 <input
                   type="number"
                   min={1}
@@ -294,11 +295,11 @@ export function SellPage() {
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   placeholder="1499"
-                  className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white tabular-nums focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white tabular-nums focus:border-[#B8FF2C] focus:outline-none"
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-200 block">
+                <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">
                   Original MRP (optional, INR ₹)
                 </label>
                 <input
@@ -308,23 +309,24 @@ export function SellPage() {
                   value={originalPrice}
                   onChange={(e) => setOriginalPrice(e.target.value)}
                   placeholder="3200"
-                  className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white tabular-nums focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white tabular-nums focus:border-[#B8FF2C] focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="space-y-2.5">
-              <label className="text-sm font-medium text-slate-200 block">Condition</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Condition</label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {(['New', 'Like New', 'Good', 'Fair'] as ProductCondition[]).map((c) => (
                   <button
                     key={c}
                     type="button"
+                    aria-pressed={condition === c}
                     onClick={() => setCondition(c)}
                     className={`py-3 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
                       condition === c
-                        ? 'bg-[#B8FF2C] text-[#090D16] border-[#B8FF2C]'
-                        : 'bg-[#0C1220] text-slate-300 border-slate-700 hover:border-slate-500'
+                        ? 'bg-[#B8FF2C] text-[#090D16] border-[#B8FF2C] font-semibold'
+                        : 'bg-slate-100 dark:bg-[#0C1220] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-slate-500'
                     }`}
                   >
                     {c}
@@ -337,12 +339,12 @@ export function SellPage() {
 
         {step === 3 && (
           <div className="space-y-5">
-            <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-600 bg-[#0C1220]/70 p-8 text-center hover:border-[#B8FF2C] transition-colors cursor-pointer">
-              <Upload className="w-6 h-6 text-[#B8FF2C]" />
-              <span className="text-sm font-medium text-white">
+            <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-600 bg-slate-100/70 dark:bg-[#0C1220]/70 p-8 text-center hover:border-[#B8FF2C] transition-colors cursor-pointer">
+              <Upload className="w-6 h-6 text-lime-700 dark:text-[#B8FF2C]" />
+              <span className="text-sm font-medium text-slate-900 dark:text-white">
                 {uploading ? 'Uploading image...' : 'Click to upload product photo'}
               </span>
-              <span className="text-xs text-slate-400">JPEG, PNG, or WebP · Max 2 MB per photo</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400">JPEG, PNG, or WebP · Max 2 MB per photo</span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -357,14 +359,14 @@ export function SellPage() {
                 {images.map((url, idx) => (
                   <div
                     key={url + idx}
-                    className="relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-700/70"
+                    className="relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-300/70 dark:border-slate-700/70"
                   >
                     <img src={url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
                       aria-label="Remove image"
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-[#090D16]/85 text-rose-300 hover:text-white cursor-pointer"
+                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-white/85 dark:bg-[#090D16]/85 text-rose-700 dark:text-rose-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -374,7 +376,7 @@ export function SellPage() {
             )}
 
             <div className="pt-2 space-y-2">
-              <p className="text-xs text-slate-400">Or attach a studio sample image for quick testing:</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">Or attach a studio sample image for quick testing:</p>
               <div className="flex flex-wrap gap-2">
                 {SAMPLE_PRESETS.map((preset) => (
                   <button
@@ -385,7 +387,7 @@ export function SellPage() {
                         setImages((prev) => [...prev, preset.url]);
                       }
                     }}
-                    className="px-3 py-1.5 rounded-lg text-xs bg-slate-800/80 text-slate-300 hover:text-white cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg text-xs bg-slate-200/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                   >
                     + {preset.label}
                   </button>
@@ -405,7 +407,7 @@ export function SellPage() {
                   value={college}
                   onChange={(e) => setCollege(e.target.value)}
                   placeholder="e.g., IIT Delhi"
-                  className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
                 />
               </div>
               <div className="space-y-2">
@@ -415,7 +417,7 @@ export function SellPage() {
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   placeholder="e.g., Central Library Steps"
-                  className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
                 />
               </div>
             </div>
@@ -425,7 +427,7 @@ export function SellPage() {
               <select
                 value={contactPreference}
                 onChange={(e) => setContactPreference(e.target.value as ContactPreference)}
-                className="w-full rounded-xl bg-[#0C1220] border border-slate-700 px-4 py-3 text-sm text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
               >
                 <option value="message">In-app messages only (recommended)</option>
                 <option value="message_and_phone">Messages + show my profile phone</option>
@@ -434,10 +436,10 @@ export function SellPage() {
             </div>
 
             {/* Summary Preview */}
-            <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between gap-4">
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-4">
               <div>
-                <p className="text-sm font-semibold text-white">{title || 'Untitled item'}</p>
-                <p className="text-xs text-slate-400">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">{title || 'Untitled item'}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   {condition} · {images.length} photo{images.length === 1 ? '' : 's'}
                 </p>
               </div>
@@ -449,12 +451,12 @@ export function SellPage() {
         )}
 
         {/* Navigation Buttons */}
-        <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between">
+        <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <button
             type="button"
             disabled={step === 1}
             onClick={() => setStep((s) => Math.max(1, s - 1))}
-            className="px-4 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800/70 disabled:opacity-35 inline-flex items-center gap-2 cursor-pointer"
+            className="px-4 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 disabled:opacity-35 inline-flex items-center gap-2 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" /> Back
           </button>

@@ -9,8 +9,15 @@ INSERT INTO public.categories (slug, name, description, icon_name, sort_order) V
   ('sports', 'Sports', 'Rackets, cycles, dumbbells, running gear, and tournament kits.', 'Trophy', 6)
 ON CONFLICT (slug) DO NOTHING;
 
-INSERT INTO public.website_settings (id, default_currency, college_info)
-VALUES (1, 'INR', 'Built for Indian College Campuses')
+INSERT INTO public.website_settings (id, default_currency, college_info, contact_email, social_github, social_linkedin)
+VALUES (
+  1,
+  'INR',
+  'Built for Indian College Campuses',
+  'shubhamkumar1232003@gmail.com',
+  'https://github.com/shubhamkumar1232003-sys',
+  'https://www.linkedin.com/in/shubham-kumar-bb24a1326'
+)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.homepage_content (id, trust_items)

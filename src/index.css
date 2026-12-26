@@ -99,15 +99,74 @@ html.dark .glass-surface-elevated {
 .bg-accent {
   background-color: var(--accent);
   color: var(--accent-ink);
+  box-shadow:
+    0 4px 0 0 color-mix(in srgb, var(--accent) 55%, #000000),
+    0 10px 22px -8px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .bg-accent:hover {
   background-color: var(--accent-hover);
+  box-shadow:
+    0 6px 0 0 color-mix(in srgb, var(--accent) 55%, #000000),
+    0 16px 30px -10px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.bg-accent:active {
+  box-shadow:
+    0 1px 0 0 color-mix(in srgb, var(--accent) 55%, #000000),
+    0 4px 12px -4px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .text-accent {
   color: var(--accent);
 }
 html:not(.dark) .text-accent {
   color: #1e293b;
+}
+
+/* Global tactile 3D button elevation, press, and active-state feedback */
+button:not(:disabled):not(.no-3d-lift) {
+  transition:
+    transform 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease,
+    opacity 110ms ease;
+}
+
+button:not(:disabled):not(.no-3d-lift):hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -10px rgba(15, 23, 42, 0.35);
+}
+
+html.dark button:not(:disabled):not(.no-3d-lift):hover {
+  box-shadow:
+    0 10px 22px -10px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(184, 255, 44, 0.16);
+}
+
+button:not(:disabled):not(.no-3d-lift):active {
+  transform: translateY(1.5px) scale(0.97);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.28),
+    0 2px 6px -2px rgba(0, 0, 0, 0.35);
+}
+
+button[aria-pressed='true'],
+button[data-active='true'],
+button[aria-current='page'] {
+  transform: translateY(-2px);
+  box-shadow:
+    0 3px 0 0 color-mix(in srgb, var(--accent) 60%, #0f172a),
+    0 0 0 2px color-mix(in srgb, var(--accent) 75%, transparent),
+    0 10px 22px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+button.bg-accent[aria-pressed='true'],
+button.bg-accent[data-active='true'],
+button.bg-accent[aria-current='page'] {
+  transform: translateY(-2px);
+  box-shadow:
+    0 4px 0 0 color-mix(in srgb, var(--accent) 55%, #000000),
+    0 0 0 2px rgba(255, 255, 255, 0.35),
+    0 14px 26px -8px color-mix(in srgb, var(--accent) 65%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -127,14 +186,26 @@ html:not(.dark) .text-accent {
 }
 
 ::-webkit-scrollbar-track {
-  background: #090D16;
+  background: #e2e8f0;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #22304A;
+  background: #94a3b8;
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #090D16;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #22304A;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
   background: #334668;
 }

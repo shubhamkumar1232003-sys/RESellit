@@ -11,14 +11,59 @@ import { z } from 'zod';
 import {
   actionTokenExpiryIso,
   generateOpaqueToken,
+  generateSixDigitOtp,
   hashPassword,
   hashStableToken,
+  otpExpiryIso,
   sanitizeUrl,
   sessionExpiryIso,
   verifyEnvPasscode,
   verifyPassword,
 } from './server/auth.ts';
+import {
+  isEmailDeliveryConfigured,
+  sendEmail,
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+} from './server/email.ts';
+import {
+  createAnonSupabaseClient,
+  hydrateDatabaseFromSupabase,
+  pgAddFavorite,
+  pgDeleteBanner,
+  pgDeleteCategory,
+  pgDeleteDeveloper,
+  pgDeleteFaq,
+  pgDeleteProduct,
+  pgIncrementProductViews,
+  pgInsertAdminLog,
+  pgInsertAdminRole,
+  pgInsertMessage,
+  pgInsertNotification,
+  pgMarkAllNotificationsRead,
+  pgMarkNotificationRead,
+  pgRemoveFavorite,
+  pgSaveAbout,
+  pgSaveHomepage,
+  pgSaveSettings,
+  pgUpdateMessageReadBy,
+  pgUpsertBanner,
+  pgUpsertCategory,
+  pgUpsertConversation,
+  pgUpsertDeveloper,
+  pgUpsertFaq,
+  pgUpsertProduct,
+  pgUpsertProfile,
+  pgUpsertReport,
+} from './server/pgSync.ts';
 import { createId, store, toPublicProfile, toSelfProfile, UPLOADS_DIR } from './server/store.ts';
+import {
+  checkSupabaseReadiness,
+  getSupabaseAdmin,
+  isSupabaseServerConfigured,
+  uploadBufferToSupabaseStorage,
+  type SupabaseBucketName,
+} from './server/supabase.ts';
 import type {
   AdminActivityLogRecord,
   NotificationRecord,
@@ -29,6 +74,107 @@ import type {
 
 const PORT = Number(process.env['PORT'] || 3000);
 const isProduction = process.env['NODE_ENV'] === 'production';
+
+// True ONLY after all 16 PostgreSQL tables are verified and hydrated from Supabase.
+let supabaseDbActive = false;
+let supabaseActivationPromise: Promise<boolean> | null = null;
+
+// Short-lived cache for verified Supabase Auth JWTs (tokenHash -> userId)
+const verifiedJwtCache = new Map<string, { userId: string; expiresAt: number }>();
+
+function evictJwtCacheForUser(userId: string): void {
+  for (const [k, v] of verifiedJwtCache.entries()) {
+    if (v.userId === userId) verifiedJwtCache.delete(k);
+  }
+}
+
+function newRecordId(prefix: string): string {
+  return supabaseDbActive ? crypto.randomUUID() : createId(prefix);
+}
+
+function persistLocalIfFallback(immediate = false): void {
+  if (supabaseDbActive || isProduction) return;
+  if (immediate) store.commitNow();
+  else store.commit();
+}
+
+function escapeHtmlBasic(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function tryActivateSupabaseDb(): Promise<boolean> {
+  if (supabaseDbActive) return true;
+  if (!isSupabaseServerConfigured()) return false;
+  if (!supabaseActivationPromise) {
+    supabaseActivationPromise = (async () => {
+      try {
+        const ok = await hydrateDatabaseFromSupabase(store.state);
+        if (ok) {
+          supabaseDbActive = true;
+          console.log('[DB] Active storage mode: Supabase PostgreSQL + Supabase Auth (permanent).');
+          return true;
+        }
+        return false;
+      } catch (err) {
+        console.error('[DB] Supabase activation failed:', err instanceof Error ? err.message : err);
+        return false;
+      } finally {
+        supabaseActivationPromise = null;
+      }
+    })();
+  }
+  return supabaseActivationPromise;
+}
+
+async function fetchProfileFromSupabase(userId: string): Promise<ProfileRecord | null> {
+  const sb = getSupabaseAdmin();
+  if (!sb) return null;
+  const [profRes, roleRes] = await Promise.all([
+    sb.from('profiles').select('*').eq('id', userId).maybeSingle(),
+    sb.from('admin_roles').select('*').eq('user_id', userId).maybeSingle(),
+  ]);
+  if (profRes.error || !profRes.data) return null;
+  const row = profRes.data as Record<string, unknown>;
+  const isAdmin = Boolean(roleRes.data);
+  if (roleRes.data) {
+    const r = roleRes.data as Record<string, unknown>;
+    if (!store.state.adminRoles.some((ar) => ar.userId === userId)) {
+      store.state.adminRoles.push({
+        userId,
+        role: r.role === 'moderator' ? 'moderator' : 'super_admin',
+        grantedBy: r.granted_by ? String(r.granted_by) : null,
+        createdAt: String(r.created_at || new Date().toISOString()),
+      });
+    }
+  }
+  const profile: ProfileRecord = {
+    id: String(row.id),
+    email: String(row.email || '').toLowerCase(),
+    passwordHash: '',
+    fullName: String(row.full_name || ''),
+    college: String(row.college || ''),
+    phone: String(row.phone || ''),
+    showPhone: Boolean(row.show_phone),
+    bio: String(row.bio || ''),
+    avatarUrl: String(row.avatar_url || ''),
+    role: isAdmin ? 'admin' : 'student',
+    emailVerified: Boolean(row.email_verified),
+    suspended: Boolean(row.suspended),
+    blockedUserIds: Array.isArray(row.blocked_user_ids) ? (row.blocked_user_ids as string[]) : [],
+    isDemo: Boolean(row.is_demo),
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: String(row.updated_at || new Date().toISOString()),
+  };
+  const idx = store.state.profiles.findIndex((p) => p.id === profile.id);
+  if (idx >= 0) store.state.profiles[idx] = profile;
+  else store.state.profiles.push(profile);
+  return profile;
+}
 
 interface AuthRequest extends Request {
   user?: ProfileRecord;
@@ -48,6 +194,10 @@ function pushWsEvent(userId: string, event: string, payload: unknown): void {
   }
 }
 
+function isEphemeralPasscodeAdmin(user: ProfileRecord): boolean {
+  return user.email === 'admin@resellit.campus' && user.id !== store.state.adminClaim.adminUserId;
+}
+
 function logAdminActivity(
   admin: ProfileRecord,
   action: string,
@@ -56,8 +206,8 @@ function logAdminActivity(
   details: string,
 ): void {
   const entry: AdminActivityLogRecord = {
-    id: createId('log'),
-    adminId: admin.id,
+    id: newRecordId('log'),
+    adminId: isEphemeralPasscodeAdmin(admin) ? '' : admin.id,
     adminName: admin.fullName,
     action,
     entityType,
@@ -69,6 +219,9 @@ function logAdminActivity(
   if (store.state.adminActivityLogs.length > 500) {
     store.state.adminActivityLogs = store.state.adminActivityLogs.slice(0, 500);
   }
+  if (supabaseDbActive) {
+    void pgInsertAdminLog(entry);
+  }
 }
 
 function createNotification(params: {
@@ -79,7 +232,7 @@ function createNotification(params: {
   linkPath: string;
 }): NotificationRecord {
   const notification: NotificationRecord = {
-    id: createId('ntf'),
+    id: newRecordId('ntf'),
     userId: params.userId,
     type: params.type,
     title: params.title,
@@ -89,21 +242,54 @@ function createNotification(params: {
     createdAt: new Date().toISOString(),
   };
   store.state.notifications.unshift(notification);
-  store.commit();
+  if (supabaseDbActive) {
+    void pgInsertNotification(notification);
+  } else {
+    store.commit();
+  }
   pushWsEvent(params.userId, 'notification:created', notification);
   return notification;
 }
 
-function getAuthenticatedUserFromToken(
+async function getAuthenticatedUserFromToken(
   rawToken: string,
-): { user: ProfileRecord; tokenHash: string } | null {
+): Promise<{ user: ProfileRecord; tokenHash: string } | null> {
   if (!rawToken) return null;
   const tokenHash = hashStableToken(rawToken);
+
+  if (supabaseDbActive) {
+    const cached = verifiedJwtCache.get(tokenHash);
+    if (cached && cached.expiresAt > Date.now()) {
+      const user =
+        store.state.profiles.find((p) => p.id === cached.userId) ||
+        (await fetchProfileFromSupabase(cached.userId));
+      if (!user || user.suspended) return null;
+      return { user, tokenHash };
+    }
+    const sb = getSupabaseAdmin();
+    const looksLikeJwt = rawToken.split('.').length === 3;
+    if (sb && looksLikeJwt) {
+      const { data, error } = await sb.auth.getUser(rawToken);
+      if (!error && data?.user?.id) {
+        const user =
+          store.state.profiles.find((p) => p.id === data.user.id) ||
+          (await fetchProfileFromSupabase(data.user.id));
+        if (!user || user.suspended) return null;
+        verifiedJwtCache.set(tokenHash, {
+          userId: user.id,
+          expiresAt: Date.now() + 60_000,
+        });
+        return { user, tokenHash };
+      }
+    }
+    // Fall through to check local session store (e.g., ADMIN_PASSCODE unlock session)
+  }
+
   const session = store.state.sessions.find((s) => s.tokenHash === tokenHash);
   if (!session) return null;
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
     store.state.sessions = store.state.sessions.filter((s) => s.tokenHash !== tokenHash);
-    store.commit();
+    persistLocalIfFallback();
     return null;
   }
   const user = store.state.profiles.find((p) => p.id === session.userId);
@@ -207,14 +393,19 @@ function verifyCsrfForCookieMutation(req: Request): boolean {
 
 function optionalAuth(req: AuthRequest, _res: Response, next: NextFunction): void {
   const { token } = extractAuthToken(req);
-  if (token) {
-    const resolved = getAuthenticatedUserFromToken(token);
-    if (resolved) {
-      req.user = resolved.user;
-      req.tokenHash = resolved.tokenHash;
-    }
+  if (!token) {
+    next();
+    return;
   }
-  next();
+  void getAuthenticatedUserFromToken(token)
+    .then((resolved) => {
+      if (resolved) {
+        req.user = resolved.user;
+        req.tokenHash = resolved.tokenHash;
+      }
+      next();
+    })
+    .catch(() => next());
 }
 
 function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
@@ -223,14 +414,17 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void 
     res.status(403).json({ error: 'Cross-site request blocked.' });
     return;
   }
-  const resolved = getAuthenticatedUserFromToken(token);
-  if (!resolved) {
-    res.status(401).json({ error: 'Authentication required. Please sign in.' });
-    return;
-  }
-  req.user = resolved.user;
-  req.tokenHash = resolved.tokenHash;
-  next();
+  void getAuthenticatedUserFromToken(token)
+    .then((resolved) => {
+      if (!resolved) {
+        res.status(401).json({ error: 'Authentication required. Please sign in.' });
+        return;
+      }
+      req.user = resolved.user;
+      req.tokenHash = resolved.tokenHash;
+      next();
+    })
+    .catch(next);
 }
 
 function isServerAdmin(user: ProfileRecord): boolean {
@@ -244,18 +438,21 @@ function requireAdmin(req: AuthRequest, res: Response, next: NextFunction): void
     res.status(403).json({ error: 'Cross-site request blocked.' });
     return;
   }
-  const resolved = getAuthenticatedUserFromToken(token);
-  if (!resolved) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  if (!isServerAdmin(resolved.user)) {
-    res.status(403).json({ error: 'Administrator privileges required.' });
-    return;
-  }
-  req.user = resolved.user;
-  req.tokenHash = resolved.tokenHash;
-  next();
+  void getAuthenticatedUserFromToken(token)
+    .then((resolved) => {
+      if (!resolved) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      if (!isServerAdmin(resolved.user)) {
+        res.status(403).json({ error: 'Administrator privileges required.' });
+        return;
+      }
+      req.user = resolved.user;
+      req.tokenHash = resolved.tokenHash;
+      next();
+    })
+    .catch(next);
 }
 
 function sanitizeSafeLink(raw: string): string {
@@ -304,7 +501,12 @@ function pruneExpiredTokens(): void {
   );
 }
 
-function saveValidatedImage(dataUrl: string, maxBytes: number): { url?: string; error?: string } {
+async function saveValidatedImage(
+  dataUrl: string,
+  maxBytes: number,
+  bucket: SupabaseBucketName = 'product-images',
+  ownerFolder = 'shared',
+): Promise<{ url?: string; error?: string }> {
   const match = /^data:(image\/(jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
   if (!match) {
     return { error: 'Only JPEG, PNG, and WebP images are supported.' };
@@ -335,6 +537,22 @@ function saveValidatedImage(dataUrl: string, maxBytes: number): { url?: string; 
     return { error: 'File contents do not match the declared image format.' };
   }
   const filename = `${Date.now()}_${crypto.randomBytes(8).toString('hex')}${ext}`;
+
+  // When Supabase server credentials are configured, persist images in Supabase Storage
+  if (isSupabaseServerConfigured()) {
+    const safeFolder = ownerFolder.replace(/[^a-zA-Z0-9_-]/g, '') || 'shared';
+    const uploaded = await uploadBufferToSupabaseStorage({
+      bucket,
+      objectPath: `${safeFolder}/${filename}`,
+      buffer,
+      contentType: mime,
+    });
+    if (uploaded.publicUrl) {
+      return { url: uploaded.publicUrl };
+    }
+    return { error: uploaded.error || 'Could not upload image to Supabase Storage.' };
+  }
+
   const targetPath = path.resolve(UPLOADS_DIR, filename);
   if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
     return { error: 'Invalid upload destination.' };
@@ -513,7 +731,30 @@ app.get('/uploads/:filename', (req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  res.json({
+    ok: true,
+    dbMode: supabaseDbActive
+      ? 'supabase_postgres'
+      : isProduction
+        ? 'supabase_unavailable'
+        : 'local_json_ephemeral',
+  });
+});
+
+// In production, refuse temporary JSON-file persistence so user accounts & listings are never lost silently.
+app.use('/api', (req, res, next) => {
+  if (!isProduction || supabaseDbActive) {
+    next();
+    return;
+  }
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    next();
+    return;
+  }
+  res.status(503).json({
+    error: 'Persistent database is not ready yet. Please complete Supabase SQL setup and permissions (supabase/GRANT_FIX.sql).',
+  });
 });
 
 // ---------- Public Site Config & CMS ----------
@@ -634,7 +875,11 @@ app.get('/api/products/:id', optionalAuth, (req: AuthRequest, res) => {
     return;
   }
   product.views += 1;
-  store.commit();
+  if (supabaseDbActive) {
+    void pgIncrementProductViews(product.id, product.views);
+  } else {
+    store.commit();
+  }
 
   const similar = store.state.products
     .filter(
@@ -653,8 +898,13 @@ app.get('/api/products/:id', optionalAuth, (req: AuthRequest, res) => {
 });
 
 // ---------- Safe Image Uploads ----------
-app.post('/api/uploads', requireAuth, (req: AuthRequest, res) => {
-  const result = saveValidatedImage(String(req.body?.dataUrl || ''), 2 * 1024 * 1024);
+app.post('/api/uploads', requireAuth, async (req: AuthRequest, res) => {
+  const result = await saveValidatedImage(
+    String(req.body?.dataUrl || ''),
+    2 * 1024 * 1024,
+    'product-images',
+    req.user?.id || 'shared',
+  );
   if (result.error) {
     res.status(400).json({ error: result.error });
     return;
@@ -662,8 +912,13 @@ app.post('/api/uploads', requireAuth, (req: AuthRequest, res) => {
   res.status(201).json({ url: result.url });
 });
 
-app.post('/api/uploads/signup-avatar', rateLimit('avatar', 10, 60_000), (req, res) => {
-  const result = saveValidatedImage(String(req.body?.dataUrl || ''), 1 * 1024 * 1024);
+app.post('/api/uploads/signup-avatar', rateLimit('avatar', 10, 60_000), async (req, res) => {
+  const result = await saveValidatedImage(
+    String(req.body?.dataUrl || ''),
+    1 * 1024 * 1024,
+    'avatars',
+    'signup',
+  );
   if (result.error) {
     res.status(400).json({ error: result.error });
     return;
@@ -672,7 +927,7 @@ app.post('/api/uploads/signup-avatar', rateLimit('avatar', 10, 60_000), (req, re
 });
 
 // ---------- Authentication ----------
-app.post('/api/auth/register', rateLimit('register', 12, 60_000), (req, res) => {
+app.post('/api/auth/register', rateLimit('register', 12, 60_000), async (req, res) => {
   pruneExpiredTokens();
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -686,61 +941,140 @@ app.post('/api/auth/register', rateLimit('register', 12, 60_000), (req, res) => 
   }
 
   const now = new Date().toISOString();
-  const user: ProfileRecord = {
-    id: createId('usr'),
-    email,
-    passwordHash: hashPassword(parsed.data.password),
-    fullName: parsed.data.fullName,
-    college: parsed.data.college,
-    phone: parsed.data.phone || '',
-    showPhone: false,
-    bio: '',
-    avatarUrl: sanitizeUrl(parsed.data.avatarUrl || ''),
-    role: 'student',
-    emailVerified: false,
-    suspended: false,
-    blockedUserIds: [],
-    isDemo: false,
-    createdAt: now,
-    updatedAt: now,
-  };
+  let user: ProfileRecord;
+  let createdAuthId = '';
+
+  if (supabaseDbActive) {
+    const sb = getSupabaseAdmin();
+    if (!sb) {
+      res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
+      return;
+    }
+    const { data: created, error: createErr } = await sb.auth.admin.createUser({
+      email,
+      password: parsed.data.password,
+      email_confirm: false,
+      user_metadata: {
+        full_name: parsed.data.fullName,
+        college: parsed.data.college,
+        phone: parsed.data.phone || '',
+      },
+    });
+    if (createErr || !created.user) {
+      const msg = (createErr?.message || '').toLowerCase();
+      if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+      res.status(400).json({ error: createErr?.message || 'Could not create account.' });
+      return;
+    }
+    createdAuthId = created.user.id;
+
+    user = {
+      id: created.user.id,
+      email,
+      passwordHash: '',
+      fullName: parsed.data.fullName,
+      college: parsed.data.college,
+      phone: parsed.data.phone || '',
+      showPhone: false,
+      bio: '',
+      avatarUrl: sanitizeUrl(parsed.data.avatarUrl || ''),
+      role: 'student',
+      emailVerified: false,
+      suspended: false,
+      blockedUserIds: [],
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      await pgUpsertProfile(user);
+    } catch (err) {
+      await sb.auth.admin.deleteUser(created.user.id).catch(() => {});
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save student profile.' });
+      return;
+    }
+  } else {
+    user = {
+      id: createId('usr'),
+      email,
+      passwordHash: hashPassword(parsed.data.password),
+      fullName: parsed.data.fullName,
+      college: parsed.data.college,
+      phone: parsed.data.phone || '',
+      showPhone: false,
+      bio: '',
+      avatarUrl: sanitizeUrl(parsed.data.avatarUrl || ''),
+      role: 'student',
+      emailVerified: false,
+      suspended: false,
+      blockedUserIds: [],
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  const otpCode = generateSixDigitOtp();
+  const emailResult = isEmailDeliveryConfigured()
+    ? await sendVerificationEmail(user.email, user.fullName, otpCode)
+    : { sent: false, provider: 'none' as const, error: 'Email delivery (Resend) is not configured on the server.' };
+
+  if (!emailResult.sent) {
+    if (supabaseDbActive && createdAuthId) {
+      const sb = getSupabaseAdmin();
+      if (sb) {
+        try {
+          await sb.from('profiles').delete().eq('id', createdAuthId);
+        } catch {
+          // ignore cleanup failure
+        }
+        try {
+          await sb.auth.admin.deleteUser(createdAuthId);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
+    const hint = emailResult.error && /testing emails|only send/i.test(emailResult.error)
+      ? 'Resend free sandbox abhi sirf account owner email par OTP bhej sakta hai. Dusre students ko OTP bhejne ke liye Resend mein apna domain verify karein ya Continue with Google use karein.'
+      : 'OTP email bheja nahi ja saka. Kripya apna email check karein ya Continue with Google use karein.';
+    res.status(502).json({ error: hint });
+    return;
+  }
+
   store.state.profiles.push(user);
-
-  const sessionToken = generateOpaqueToken();
-  store.state.sessions.push({
-    tokenHash: hashStableToken(sessionToken),
-    userId: user.id,
-    expiresAt: sessionExpiryIso(),
-    createdAt: now,
-  });
-
-  const verifyToken = generateOpaqueToken();
+  store.state.actionTokens = store.state.actionTokens.filter(
+    (t) => !(t.userId === user.id && t.purpose === 'email_verify'),
+  );
   store.state.actionTokens.push({
-    tokenHash: hashStableToken(verifyToken),
+    tokenHash: hashStableToken(otpCode),
     userId: user.id,
     purpose: 'email_verify',
-    expiresAt: actionTokenExpiryIso(),
+    expiresAt: otpExpiryIso(),
     createdAt: now,
   });
 
   createNotification({
     userId: user.id,
     type: 'verification',
-    title: 'Verify your student email',
-    body: 'Confirm your email address in your dashboard profile to unlock verified campus status.',
+    title: 'Welcome to RESellit',
+    body: 'Your campus account is ready after verifying your email OTP.',
     linkPath: '/dashboard?tab=profile',
   });
 
-  store.commitNow();
-  setSessionCookie(req, res, sessionToken);
+  persistLocalIfFallback(true);
   res.status(201).json({
-    token: sessionToken,
-    user: toSelfProfile(user),
-    verificationCode: verifyToken,
+    requiresVerification: true,
+    email: user.email,
+    emailSent: true,
+    message: `We sent a 6-digit OTP to ${user.email}. Enter it below to activate your account.`,
   });
 });
 
-app.post('/api/auth/login', rateLimit('login', 20, 60_000), (req, res) => {
+app.post('/api/auth/login', rateLimit('login', 20, 60_000), async (req, res) => {
   pruneExpiredTokens();
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -748,6 +1082,62 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), (req, res) => {
     return;
   }
   const email = parsed.data.email.toLowerCase();
+
+  if (supabaseDbActive) {
+    const anon = createAnonSupabaseClient();
+    if (!anon) {
+      res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
+      return;
+    }
+    const { data, error } = await anon.auth.signInWithPassword({
+      email,
+      password: parsed.data.password,
+    });
+    if (error) {
+      if (/email not confirmed/i.test(error.message)) {
+        res.status(403).json({
+          error: 'Please verify your email using the 6-digit OTP before signing in.',
+          requiresVerification: true,
+          email,
+        });
+        return;
+      }
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    if (!data.user || !data.session?.access_token) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    const user =
+      (await fetchProfileFromSupabase(data.user.id)) ||
+      store.state.profiles.find((p) => p.id === data.user.id);
+    if (!user) {
+      res.status(401).json({ error: 'Profile record not found for this account.' });
+      return;
+    }
+    if (user.suspended) {
+      res.status(403).json({ error: 'This account has been suspended by moderation.' });
+      return;
+    }
+    if (user.role !== 'admin' && !user.emailVerified) {
+      res.status(403).json({
+        error: 'Please verify your email using the 6-digit OTP before signing in.',
+        requiresVerification: true,
+        email: user.email,
+      });
+      return;
+    }
+    const sessionToken = data.session.access_token;
+    verifiedJwtCache.set(hashStableToken(sessionToken), {
+      userId: user.id,
+      expiresAt: Date.now() + 60_000,
+    });
+    setSessionCookie(req, res, sessionToken);
+    res.json({ token: sessionToken, user: toSelfProfile(user) });
+    return;
+  }
+
   const user = store.state.profiles.find((p) => p.email.toLowerCase() === email);
   if (!user || !user.passwordHash || !verifyPassword(parsed.data.password, user.passwordHash)) {
     res.status(401).json({ error: 'Invalid email or password.' });
@@ -755,6 +1145,14 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), (req, res) => {
   }
   if (user.suspended) {
     res.status(403).json({ error: 'This account has been suspended by moderation.' });
+    return;
+  }
+  if (user.role !== 'admin' && !user.emailVerified) {
+    res.status(403).json({
+      error: 'Please verify your email using the 6-digit OTP before signing in.',
+      requiresVerification: true,
+      email: user.email,
+    });
     return;
   }
 
@@ -765,10 +1163,92 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), (req, res) => {
     expiresAt: sessionExpiryIso(),
     createdAt: new Date().toISOString(),
   });
-  store.commitNow();
+  persistLocalIfFallback(true);
   setSessionCookie(req, res, sessionToken);
 
   res.json({ token: sessionToken, user: toSelfProfile(user) });
+});
+
+app.post('/api/auth/oauth/exchange', rateLimit('oauth_exchange', 20, 60_000), async (req, res) => {
+  if (!supabaseDbActive) {
+    res.status(503).json({ error: 'Google Sign-In requires Supabase Auth to be configured.' });
+    return;
+  }
+  const accessToken = String(req.body?.accessToken || '').trim();
+  if (!accessToken || accessToken.split('.').length !== 3) {
+    res.status(400).json({ error: 'Valid Google login session token is required.' });
+    return;
+  }
+  const sb = getSupabaseAdmin();
+  if (!sb) {
+    res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
+    return;
+  }
+  const { data, error } = await sb.auth.getUser(accessToken);
+  if (error || !data?.user?.id || !data.user.email) {
+    res.status(401).json({ error: 'Could not verify Google login session.' });
+    return;
+  }
+
+  const authUser = data.user;
+  const authEmail = authUser.email;
+  if (!authEmail) {
+    res.status(401).json({ error: 'Google account did not provide an email address.' });
+    return;
+  }
+  const email = authEmail.toLowerCase();
+  const meta = (authUser.user_metadata || {}) as Record<string, unknown>;
+  const now = new Date().toISOString();
+
+  let user =
+    (await fetchProfileFromSupabase(authUser.id)) ||
+    store.state.profiles.find((p) => p.id === authUser.id);
+
+  if (!user) {
+    const fullName = String(meta['full_name'] || meta['name'] || email.split('@')[0] || 'Student').slice(0, 80);
+    const avatarUrl = sanitizeUrl(String(meta['avatar_url'] || meta['picture'] || ''));
+    user = {
+      id: authUser.id,
+      email,
+      passwordHash: '',
+      fullName,
+      college: 'Campus Student',
+      phone: '',
+      showPhone: false,
+      bio: '',
+      avatarUrl,
+      role: 'student',
+      emailVerified: true,
+      suspended: false,
+      blockedUserIds: [],
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      await pgUpsertProfile(user);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create Google profile.' });
+      return;
+    }
+    store.state.profiles.push(user);
+  } else if (!user.emailVerified && authUser.email_confirmed_at) {
+    user.emailVerified = true;
+    user.updatedAt = now;
+    await pgUpsertProfile(user).catch(() => {});
+  }
+
+  if (user.suspended) {
+    res.status(403).json({ error: 'This account has been suspended by moderation.' });
+    return;
+  }
+
+  verifiedJwtCache.set(hashStableToken(accessToken), {
+    userId: user.id,
+    expiresAt: Date.now() + 60_000,
+  });
+  setSessionCookie(req, res, accessToken);
+  res.json({ token: accessToken, user: toSelfProfile(user) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -779,8 +1259,9 @@ app.post('/api/auth/logout', (req, res) => {
   }
   if (token) {
     const tokenHash = hashStableToken(token);
+    verifiedJwtCache.delete(tokenHash);
     store.state.sessions = store.state.sessions.filter((s) => s.tokenHash !== tokenHash);
-    store.commitNow();
+    persistLocalIfFallback(true);
   }
   clearSessionCookie(req, res);
   res.json({ ok: true });
@@ -803,36 +1284,97 @@ app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
   });
 });
 
-app.post('/api/auth/request-verification', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/auth/resend-otp', rateLimit('resend_otp', 5, 60_000), async (req, res) => {
   pruneExpiredTokens();
-  const verifyToken = generateOpaqueToken();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!email) {
+    res.status(400).json({ error: 'Email address is required.' });
+    return;
+  }
+  const user = store.state.profiles.find((p) => p.email.toLowerCase() === email);
+  if (!user || user.emailVerified) {
+    res.json({
+      ok: true,
+      emailSent: true,
+      message: 'If this email is pending verification, a new 6-digit OTP has been sent.',
+    });
+    return;
+  }
+  const otpCode = generateSixDigitOtp();
+  const emailResult = isEmailDeliveryConfigured()
+    ? await sendVerificationEmail(user.email, user.fullName, otpCode)
+    : { sent: false, provider: 'none' as const, error: 'Email delivery is not configured.' };
+  if (!emailResult.sent) {
+    res.status(502).json({
+      error: 'Could not deliver OTP email right now. Please try again shortly or use Google Sign-In.',
+    });
+    return;
+  }
+  store.state.actionTokens = store.state.actionTokens.filter(
+    (t) => !(t.userId === user.id && t.purpose === 'email_verify'),
+  );
+  store.state.actionTokens.push({
+    tokenHash: hashStableToken(otpCode),
+    userId: user.id,
+    purpose: 'email_verify',
+    expiresAt: otpExpiryIso(),
+    createdAt: new Date().toISOString(),
+  });
+  persistLocalIfFallback(true);
+  res.json({
+    ok: true,
+    emailSent: true,
+    message: `A fresh 6-digit OTP has been sent to ${user.email}.`,
+  });
+});
+
+app.post('/api/auth/request-verification', requireAuth, rateLimit('req_verify', 5, 60_000), async (req: AuthRequest, res) => {
+  pruneExpiredTokens();
+  const otpCode = generateSixDigitOtp();
+  const emailResult = isEmailDeliveryConfigured()
+    ? await sendVerificationEmail(req.user!.email, req.user!.fullName, otpCode)
+    : { sent: false, provider: 'none' as const };
+  if (!emailResult.sent) {
+    res.status(502).json({
+      error: 'Could not send OTP email right now. Please check email settings.',
+    });
+    return;
+  }
   store.state.actionTokens = store.state.actionTokens.filter(
     (t) => !(t.userId === req.user!.id && t.purpose === 'email_verify'),
   );
   store.state.actionTokens.push({
-    tokenHash: hashStableToken(verifyToken),
+    tokenHash: hashStableToken(otpCode),
     userId: req.user!.id,
     purpose: 'email_verify',
-    expiresAt: actionTokenExpiryIso(),
+    expiresAt: otpExpiryIso(),
     createdAt: new Date().toISOString(),
   });
-  store.commitNow();
-  res.json({ verificationCode: verifyToken });
+  persistLocalIfFallback(true);
+  res.json({
+    verificationCode: null,
+    emailSent: true,
+  });
 });
 
-app.post('/api/auth/verify-email', (req, res) => {
+app.post('/api/auth/verify-email', rateLimit('verify_otp', 10, 60_000), async (req, res) => {
   pruneExpiredTokens();
-  const token = String(req.body?.token || '').trim();
+  const token = String(req.body?.code || req.body?.token || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
   if (!token) {
-    res.status(400).json({ error: 'Verification code is required.' });
+    res.status(400).json({ error: '6-digit OTP code is required.' });
     return;
   }
   const hash = hashStableToken(token);
-  const record = store.state.actionTokens.find(
-    (t) => t.tokenHash === hash && t.purpose === 'email_verify',
-  );
+  const record = store.state.actionTokens.find((t) => {
+    if (t.tokenHash !== hash || t.purpose !== 'email_verify') return false;
+    if (!email) return true;
+    const owner = store.state.profiles.find((p) => p.id === t.userId);
+    return owner?.email.toLowerCase() === email;
+  });
   if (!record) {
-    res.status(400).json({ error: 'Verification code is invalid or expired.' });
+    res.status(400).json({ error: 'OTP code is invalid or expired. Please request a new OTP.' });
     return;
   }
   const user = store.state.profiles.find((p) => p.id === record.userId);
@@ -842,23 +1384,74 @@ app.post('/api/auth/verify-email', (req, res) => {
   }
   user.emailVerified = true;
   user.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      const sb = getSupabaseAdmin();
+      if (sb) {
+        await sb.auth.admin.updateUserById(user.id, { email_confirm: true });
+      }
+      await pgUpsertProfile(user);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not update verification status.' });
+      return;
+    }
+  }
   store.state.actionTokens = store.state.actionTokens.filter((t) => t.tokenHash !== hash);
-  store.commitNow();
-  res.json({ ok: true, user: toSelfProfile(user) });
+
+  let sessionToken: string | null = null;
+  if (password) {
+    if (supabaseDbActive) {
+      const anon = createAnonSupabaseClient();
+      if (anon) {
+        const { data: signedIn } = await anon.auth.signInWithPassword({
+          email: user.email,
+          password,
+        });
+        if (signedIn?.session?.access_token) {
+          sessionToken = signedIn.session.access_token;
+          verifiedJwtCache.set(hashStableToken(sessionToken), {
+            userId: user.id,
+            expiresAt: Date.now() + 60_000,
+          });
+          setSessionCookie(req, res, sessionToken);
+        }
+      }
+    } else if (user.passwordHash && verifyPassword(password, user.passwordHash)) {
+      sessionToken = generateOpaqueToken();
+      store.state.sessions.push({
+        tokenHash: hashStableToken(sessionToken),
+        userId: user.id,
+        expiresAt: sessionExpiryIso(),
+        createdAt: new Date().toISOString(),
+      });
+      setSessionCookie(req, res, sessionToken);
+    }
+  }
+
+  persistLocalIfFallback(true);
+  res.json({
+    ok: true,
+    verified: true,
+    token: sessionToken,
+    user: toSelfProfile(user),
+  });
 });
 
-app.post('/api/auth/forgot-password', rateLimit('forgot', 8, 60_000), (req, res) => {
+app.post('/api/auth/forgot-password', rateLimit('forgot', 8, 60_000), async (req, res) => {
   pruneExpiredTokens();
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!email) {
     res.status(400).json({ error: 'Please provide your email address.' });
     return;
   }
-  const user = store.state.profiles.find((p) => p.email.toLowerCase() === email && p.passwordHash);
+  const user = store.state.profiles.find(
+    (p) => p.email.toLowerCase() === email && (supabaseDbActive || Boolean(p.passwordHash)),
+  );
   if (!user) {
     res.json({
       message: 'If an account matches that email, a reset code has been generated.',
       resetTokenPreview: null,
+      emailSent: false,
     });
     return;
   }
@@ -873,16 +1466,22 @@ app.post('/api/auth/forgot-password', rateLimit('forgot', 8, 60_000), (req, res)
     expiresAt: actionTokenExpiryIso(),
     createdAt: new Date().toISOString(),
   });
-  store.commitNow();
+  persistLocalIfFallback(true);
+  const emailResult = isEmailDeliveryConfigured()
+    ? await sendPasswordResetEmail(user.email, resetToken)
+    : { sent: false, provider: 'none' as const };
   res.json({
-    message: isProduction
-      ? 'If an account matches that email, password reset instructions have been prepared.'
-      : 'Reset code generated (local preview mode — no email provider connected). Use it below to set a new password.',
-    resetTokenPreview: isProduction ? null : resetToken,
+    message: emailResult.sent
+      ? 'We sent a password reset code to your email address.'
+      : isProduction
+        ? 'If an account matches that email, password reset instructions have been prepared.'
+        : 'Reset code generated (local preview mode — no email provider connected). Use it below to set a new password.',
+    resetTokenPreview: emailResult.sent || isProduction ? null : resetToken,
+    emailSent: emailResult.sent,
   });
 });
 
-app.post('/api/auth/reset-password', (req, res) => {
+app.post('/api/auth/reset-password', async (req, res) => {
   pruneExpiredTokens();
   const token = String(req.body?.token || '').trim();
   const newPassword = String(req.body?.newPassword || '');
@@ -903,11 +1502,25 @@ app.post('/api/auth/reset-password', (req, res) => {
     res.status(404).json({ error: 'Account not found.' });
     return;
   }
-  user.passwordHash = hashPassword(newPassword);
+  if (supabaseDbActive) {
+    const sb = getSupabaseAdmin();
+    if (!sb) {
+      res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
+      return;
+    }
+    const { error } = await sb.auth.admin.updateUserById(user.id, { password: newPassword });
+    if (error) {
+      res.status(500).json({ error: error.message || 'Could not update password.' });
+      return;
+    }
+    evictJwtCacheForUser(user.id);
+  } else {
+    user.passwordHash = hashPassword(newPassword);
+  }
   user.updatedAt = new Date().toISOString();
   store.state.actionTokens = store.state.actionTokens.filter((t) => t.tokenHash !== hash);
   store.state.sessions = store.state.sessions.filter((s) => s.userId !== user.id);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ ok: true, message: 'Password updated. Please sign in with your new password.' });
 });
 
@@ -919,12 +1532,27 @@ app.get('/api/admin/status', (_req, res) => {
   });
 });
 
-app.post('/api/admin/claim', (req, res) => {
+app.post('/api/admin/claim', rateLimit('admin_claim', 8, 60_000), async (req, res) => {
   if (Boolean(process.env['ADMIN_PASSCODE']?.trim())) {
-    res.status(403).json({ error: 'Admin access is managed by ADMIN_PASSCODE environment secret.' });
-    return;
+    const passcode = String(req.body?.passcode || '');
+    if (!verifyEnvPasscode(passcode)) {
+      res.status(403).json({
+        error: 'Valid ADMIN_PASSCODE is required to link your permanent administrator account.',
+      });
+      return;
+    }
   }
-  if (store.state.adminClaim.claimed) {
+  if (supabaseDbActive) {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data: existingRoles } = await sb.from('admin_roles').select('user_id').limit(1);
+      if (existingRoles && existingRoles.length > 0) {
+        store.state.adminClaim.claimed = true;
+        res.status(409).json({ error: 'Administrator account has already been claimed.' });
+        return;
+      }
+    }
+  } else if (store.state.adminClaim.claimed) {
     res.status(409).json({ error: 'Administrator account has already been claimed.' });
     return;
   }
@@ -938,54 +1566,184 @@ app.post('/api/admin/claim', (req, res) => {
   const now = new Date().toISOString();
 
   let adminUser: ProfileRecord;
-  if (existing) {
-    if (!existing.passwordHash || !verifyPassword(parsed.data.password, existing.passwordHash)) {
-      res.status(409).json({ error: 'Email is registered with a different password.' });
+  let token: string;
+
+  if (supabaseDbActive) {
+    const sb = getSupabaseAdmin();
+    const anon = createAnonSupabaseClient();
+    if (!sb || !anon) {
+      res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
       return;
     }
-    existing.role = 'admin';
-    existing.emailVerified = true;
-    existing.updatedAt = now;
-    adminUser = existing;
-  } else {
-    adminUser = {
-      id: createId('usr'),
-      email,
-      passwordHash: hashPassword(parsed.data.password),
-      fullName: parsed.data.fullName,
-      college: parsed.data.college,
-      phone: parsed.data.phone || '',
-      showPhone: false,
-      bio: 'RESellit Super Administrator',
-      avatarUrl: '',
-      role: 'admin',
-      emailVerified: true,
-      suspended: false,
-      blockedUserIds: [],
-      isDemo: false,
+    let authUserId = existing?.id || '';
+    if (!authUserId) {
+      const { data: listed } = await sb.auth.admin.listUsers({ page: 1, perPage: 200 });
+      const foundAuth = listed?.users?.find((u) => (u.email || '').toLowerCase() === email);
+      if (foundAuth) authUserId = foundAuth.id;
+    }
+
+    if (authUserId) {
+      const { error: updateErr } = await sb.auth.admin.updateUserById(authUserId, {
+        password: parsed.data.password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: parsed.data.fullName,
+          college: parsed.data.college,
+          phone: parsed.data.phone || '',
+        },
+      });
+      if (updateErr) {
+        res.status(400).json({ error: updateErr.message || 'Could not set admin password.' });
+        return;
+      }
+      if (existing) {
+        existing.fullName = parsed.data.fullName || existing.fullName;
+        existing.college = parsed.data.college || existing.college;
+        existing.role = 'admin';
+        existing.emailVerified = true;
+        existing.suspended = false;
+        existing.updatedAt = now;
+        adminUser = existing;
+      } else {
+        adminUser = {
+          id: authUserId,
+          email,
+          passwordHash: '',
+          fullName: parsed.data.fullName,
+          college: parsed.data.college,
+          phone: parsed.data.phone || '',
+          showPhone: false,
+          bio: 'RESellit Super Administrator',
+          avatarUrl: '',
+          role: 'admin',
+          emailVerified: true,
+          suspended: false,
+          blockedUserIds: [],
+          isDemo: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        store.state.profiles.push(adminUser);
+      }
+    } else {
+      const { data: created, error: createErr } = await sb.auth.admin.createUser({
+        email,
+        password: parsed.data.password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: parsed.data.fullName,
+          college: parsed.data.college,
+          phone: parsed.data.phone || '',
+        },
+      });
+      if (createErr || !created.user) {
+        res.status(400).json({ error: createErr?.message || 'Could not create admin account.' });
+        return;
+      }
+      adminUser = {
+        id: created.user.id,
+        email,
+        passwordHash: '',
+        fullName: parsed.data.fullName,
+        college: parsed.data.college,
+        phone: parsed.data.phone || '',
+        showPhone: false,
+        bio: 'RESellit Super Administrator',
+        avatarUrl: '',
+        role: 'admin',
+        emailVerified: true,
+        suspended: false,
+        blockedUserIds: [],
+        isDemo: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.state.profiles.push(adminUser);
+    }
+
+    const roleEntry = {
+      userId: adminUser.id,
+      role: 'super_admin' as const,
+      grantedBy: null,
       createdAt: now,
-      updatedAt: now,
     };
-    store.state.profiles.push(adminUser);
+    try {
+      await pgUpsertProfile(adminUser);
+      await pgInsertAdminRole(roleEntry);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to persist admin role.' });
+      return;
+    }
+    store.state.adminRoles.push(roleEntry);
+    store.state.profiles = store.state.profiles.filter(
+      (p) => p.id === adminUser.id || p.email !== 'admin@resellit.campus',
+    );
+    store.state.adminRoles = store.state.adminRoles.filter(
+      (r) => r.userId === adminUser.id || store.state.profiles.some((p) => p.id === r.userId),
+    );
+    const { data: signedIn, error: signInErr } = await anon.auth.signInWithPassword({
+      email,
+      password: parsed.data.password,
+    });
+    if (signInErr || !signedIn.session?.access_token) {
+      res.status(500).json({ error: 'Admin claimed, please sign in with your email and password.' });
+      return;
+    }
+    token = signedIn.session.access_token;
+    verifiedJwtCache.set(hashStableToken(token), {
+      userId: adminUser.id,
+      expiresAt: Date.now() + 60_000,
+    });
+  } else {
+    if (existing) {
+      if (!existing.passwordHash || !verifyPassword(parsed.data.password, existing.passwordHash)) {
+        res.status(409).json({ error: 'Email is registered with a different password.' });
+        return;
+      }
+      existing.role = 'admin';
+      existing.emailVerified = true;
+      existing.updatedAt = now;
+      adminUser = existing;
+    } else {
+      adminUser = {
+        id: createId('usr'),
+        email,
+        passwordHash: hashPassword(parsed.data.password),
+        fullName: parsed.data.fullName,
+        college: parsed.data.college,
+        phone: parsed.data.phone || '',
+        showPhone: false,
+        bio: 'RESellit Super Administrator',
+        avatarUrl: '',
+        role: 'admin',
+        emailVerified: true,
+        suspended: false,
+        blockedUserIds: [],
+        isDemo: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.state.profiles.push(adminUser);
+    }
+
+    store.state.adminRoles.push({
+      userId: adminUser.id,
+      role: 'super_admin',
+      grantedBy: null,
+      createdAt: now,
+    });
+    token = generateOpaqueToken();
+    store.state.sessions.push({
+      tokenHash: hashStableToken(token),
+      userId: adminUser.id,
+      expiresAt: sessionExpiryIso(),
+      createdAt: now,
+    });
   }
 
-  store.state.adminRoles.push({
-    userId: adminUser.id,
-    role: 'super_admin',
-    grantedBy: null,
-    createdAt: now,
-  });
-
   store.state.adminClaim = { claimed: true, adminUserId: adminUser.id, claimedAt: now };
-  const token = generateOpaqueToken();
-  store.state.sessions.push({
-    tokenHash: hashStableToken(token),
-    userId: adminUser.id,
-    expiresAt: sessionExpiryIso(),
-    createdAt: now,
-  });
   logAdminActivity(adminUser, 'ADMIN_CLAIMED', 'admin_roles', adminUser.id, 'Initial super admin claimed.');
-  store.commitNow();
+  persistLocalIfFallback(true);
   setSessionCookie(req, res, token);
   res.status(201).json({ token, user: toSelfProfile(adminUser) });
 });
@@ -993,14 +1751,16 @@ app.post('/api/admin/claim', (req, res) => {
 app.post('/api/admin/unlock', rateLimit('admin_unlock', 8, 60_000), (req, res) => {
   const passcode = String(req.body?.passcode || '');
   if (!verifyEnvPasscode(passcode)) {
-    res.status(401).json({ error: 'Invalid administrator passcode.' });
+    res.status(401).json({
+      error: 'Invalid ADMIN_PASSCODE. This box requires your configured server ADMIN_PASSCODE (not your student email/password).',
+    });
     return;
   }
   const now = new Date().toISOString();
   let adminUser = store.state.profiles.find((p) => p.role === 'admin' && !p.isDemo);
   if (!adminUser) {
     adminUser = {
-      id: createId('usr'),
+      id: newRecordId('usr'),
       email: 'admin@resellit.campus',
       passwordHash: '',
       fullName: 'Marketplace Admin',
@@ -1032,13 +1792,13 @@ app.post('/api/admin/unlock', rateLimit('admin_unlock', 8, 60_000), (req, res) =
     expiresAt: sessionExpiryIso(),
     createdAt: now,
   });
-  store.commitNow();
+  persistLocalIfFallback(true);
   setSessionCookie(req, res, token);
   res.json({ token, user: toSelfProfile(adminUser) });
 });
 
 // ---------- Profile Management ----------
-app.patch('/api/profile', requireAuth, (req: AuthRequest, res) => {
+app.patch('/api/profile', requireAuth, async (req: AuthRequest, res) => {
   const parsed = profileUpdateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile update.' });
@@ -1052,11 +1812,20 @@ app.patch('/api/profile', requireAuth, (req: AuthRequest, res) => {
   if (parsed.data.bio !== undefined) user.bio = parsed.data.bio;
   if (parsed.data.avatarUrl !== undefined) user.avatarUrl = sanitizeUrl(parsed.data.avatarUrl);
   user.updatedAt = new Date().toISOString();
-  store.commit();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertProfile(user);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save profile.' });
+      return;
+    }
+  } else {
+    persistLocalIfFallback();
+  }
   res.json({ user: toSelfProfile(user) });
 });
 
-app.post('/api/users/:id/block', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/users/:id/block', requireAuth, async (req: AuthRequest, res) => {
   const targetId = String(req.params.id || '');
   if (targetId === req.user!.id) {
     res.status(400).json({ error: 'You cannot block yourself.' });
@@ -1071,12 +1840,21 @@ app.post('/api/users/:id/block', requireAuth, (req: AuthRequest, res) => {
   const exists = list.includes(targetId);
   req.user!.blockedUserIds = exists ? list.filter((id) => id !== targetId) : [...list, targetId];
   req.user!.updatedAt = new Date().toISOString();
-  store.commit();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertProfile(req.user!);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update block list.' });
+      return;
+    }
+  } else {
+    persistLocalIfFallback();
+  }
   res.json({ blocked: !exists, blockedUserIds: req.user!.blockedUserIds });
 });
 
 // ---------- Product CRUD (Student & Admin) ----------
-app.post('/api/products', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/products', requireAuth, async (req: AuthRequest, res) => {
   const parsed = productCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid listing details.' });
@@ -1099,7 +1877,7 @@ app.post('/api/products', requireAuth, (req: AuthRequest, res) => {
       ? 'pending'
       : 'active';
   const product: ProductRecord = {
-    id: createId('prd'),
+    id: newRecordId('prd'),
     sellerId: req.user!.id,
     title: parsed.data.title,
     categorySlug: category.slug,
@@ -1124,6 +1902,14 @@ app.post('/api/products', requireAuth, (req: AuthRequest, res) => {
     createdAt: now,
     updatedAt: now,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertProduct(product);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save listing.' });
+      return;
+    }
+  }
   store.state.products.unshift(product);
   createNotification({
     userId: req.user!.id,
@@ -1138,7 +1924,7 @@ app.post('/api/products', requireAuth, (req: AuthRequest, res) => {
   if (isServerAdmin(req.user!)) {
     logAdminActivity(req.user!, 'PRODUCT_CREATED', 'product', product.id, product.title);
   }
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ product: enrichProduct(product, req.user!.id) });
 });
 
@@ -1150,7 +1936,7 @@ app.get('/api/my/products', requireAuth, (req: AuthRequest, res) => {
   res.json({ products });
 });
 
-app.patch('/api/products/:id', requireAuth, (req: AuthRequest, res) => {
+app.patch('/api/products/:id', requireAuth, async (req: AuthRequest, res) => {
   const product = store.state.products.find((p) => p.id === req.params.id);
   if (!product) {
     res.status(404).json({ error: 'Listing not found.' });
@@ -1210,14 +1996,22 @@ app.patch('/api/products/:id', requireAuth, (req: AuthRequest, res) => {
     product.isFeatured = parsed.data.isFeatured;
   }
   product.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertProduct(product);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update listing.' });
+      return;
+    }
+  }
   if (admin) {
     logAdminActivity(req.user!, 'PRODUCT_UPDATED', 'product', product.id, `${product.title} (${product.status})`);
   }
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ product: enrichProduct(product, req.user!.id) });
 });
 
-app.delete('/api/products/:id', requireAuth, (req: AuthRequest, res) => {
+app.delete('/api/products/:id', requireAuth, async (req: AuthRequest, res) => {
   const product = store.state.products.find((p) => p.id === req.params.id);
   if (!product) {
     res.status(404).json({ error: 'Listing not found.' });
@@ -1228,12 +2022,20 @@ app.delete('/api/products/:id', requireAuth, (req: AuthRequest, res) => {
     res.status(403).json({ error: 'You do not have permission to delete this listing.' });
     return;
   }
+  if (supabaseDbActive) {
+    try {
+      await pgDeleteProduct(product.id);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete listing.' });
+      return;
+    }
+  }
   store.state.products = store.state.products.filter((p) => p.id !== product.id);
   store.state.favorites = store.state.favorites.filter((f) => f.productId !== product.id);
   if (admin) {
     logAdminActivity(req.user!, 'PRODUCT_DELETED', 'product', product.id, product.title);
   }
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ ok: true });
 });
 
@@ -1248,7 +2050,7 @@ app.get('/api/favorites', requireAuth, (req: AuthRequest, res) => {
   res.json({ products });
 });
 
-app.post('/api/favorites/toggle', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/favorites/toggle', requireAuth, async (req: AuthRequest, res) => {
   const productId = String(req.body?.productId || '').trim();
   const product = store.state.products.find((p) => p.id === productId && p.status !== 'removed');
   if (!product) {
@@ -1259,17 +2061,34 @@ app.post('/api/favorites/toggle', requireAuth, (req: AuthRequest, res) => {
     (f) => f.userId === req.user!.id && f.productId === productId,
   );
   if (existing) {
+    if (supabaseDbActive) {
+      try {
+        await pgRemoveFavorite(req.user!.id, productId);
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update wishlist.' });
+        return;
+      }
+    }
     store.state.favorites = store.state.favorites.filter((f) => f.id !== existing.id);
-    store.commit();
+    persistLocalIfFallback();
     res.json({ isFavorited: false });
     return;
   }
-  store.state.favorites.push({
-    id: createId('fav'),
+  const favRecord = {
+    id: newRecordId('fav'),
     userId: req.user!.id,
     productId,
     createdAt: new Date().toISOString(),
-  });
+  };
+  if (supabaseDbActive) {
+    try {
+      await pgAddFavorite(favRecord);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update wishlist.' });
+      return;
+    }
+  }
+  store.state.favorites.push(favRecord);
   if (product.sellerId !== req.user!.id) {
     createNotification({
       userId: product.sellerId,
@@ -1279,7 +2098,7 @@ app.post('/api/favorites/toggle', requireAuth, (req: AuthRequest, res) => {
       linkPath: `/products/${product.id}`,
     });
   }
-  store.commit();
+  persistLocalIfFallback();
   res.json({ isFavorited: true });
 });
 
@@ -1330,7 +2149,7 @@ app.get('/api/conversations', requireAuth, (req: AuthRequest, res) => {
   res.json({ conversations: list });
 });
 
-app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/conversations', requireAuth, async (req: AuthRequest, res) => {
   const productId = String(req.body?.productId || '').trim();
   const initialMessage = String(req.body?.message || '').trim();
   const product = store.state.products.find((p) => p.id === productId && p.status !== 'removed');
@@ -1343,8 +2162,15 @@ app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
     return;
   }
   const seller = store.state.profiles.find((p) => p.id === product.sellerId);
-  if (seller?.blockedUserIds.includes(req.user!.id)) {
-    res.status(403).json({ error: 'You cannot message this seller.' });
+  if (
+    seller?.blockedUserIds.includes(req.user!.id) ||
+    req.user!.blockedUserIds.includes(product.sellerId)
+  ) {
+    res.status(403).json({
+      error: req.user!.blockedUserIds.includes(product.sellerId)
+        ? 'You blocked this seller. Unblock them to send a message.'
+        : 'You cannot message this seller.',
+    });
     return;
   }
 
@@ -1355,15 +2181,27 @@ app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
       c.sellerId === product.sellerId,
   );
   const now = new Date().toISOString();
+  const isNewConv = !conv;
   if (!conv) {
     conv = {
-      id: createId('cnv'),
+      id: newRecordId('cnv'),
       productId: product.id,
       buyerId: req.user!.id,
       sellerId: product.sellerId,
       lastMessageAt: now,
       createdAt: now,
     };
+  }
+
+  if (supabaseDbActive && isNewConv) {
+    try {
+      await pgUpsertConversation(conv);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to start conversation.' });
+      return;
+    }
+  }
+  if (isNewConv) {
     store.state.conversations.push(conv);
   }
 
@@ -1371,15 +2209,26 @@ app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
   if (initialMessage) {
     const body = initialMessage.slice(0, 1200);
     createdMessage = {
-      id: createId('msg'),
+      id: newRecordId('msg'),
       conversationId: conv.id,
       senderId: req.user!.id,
       body,
       readBy: [req.user!.id],
       createdAt: now,
     };
+    if (supabaseDbActive) {
+      try {
+        conv.lastMessageAt = now;
+        await pgInsertMessage(createdMessage);
+        await pgUpsertConversation(conv);
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send message.' });
+        return;
+      }
+    } else {
+      conv.lastMessageAt = now;
+    }
     store.state.messages.push(createdMessage);
-    conv.lastMessageAt = now;
     pushWsEvent(product.sellerId, 'message:created', createdMessage);
     createNotification({
       userId: product.sellerId,
@@ -1389,7 +2238,7 @@ app.post('/api/conversations', requireAuth, (req: AuthRequest, res) => {
       linkPath: `/dashboard?tab=messages&conv=${conv.id}`,
     });
   }
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ conversation: conv, message: createdMessage });
 });
 
@@ -1412,13 +2261,16 @@ app.get('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res) 
     if (m.senderId !== req.user!.id && !m.readBy.includes(req.user!.id)) {
       m.readBy.push(req.user!.id);
       markedRead = true;
+      if (supabaseDbActive) {
+        void pgUpdateMessageReadBy(m.id, m.readBy);
+      }
     }
   }
-  if (markedRead) store.commit();
+  if (markedRead) persistLocalIfFallback();
   res.json({ messages });
 });
 
-app.post('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest, res) => {
   const conv = store.state.conversations.find((c) => c.id === req.params.id);
   if (!conv) {
     res.status(404).json({ error: 'Conversation not found.' });
@@ -1445,16 +2297,27 @@ app.post('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res)
 
   const now = new Date().toISOString();
   const message = {
-    id: createId('msg'),
+    id: newRecordId('msg'),
     conversationId: conv.id,
     senderId: req.user!.id,
     body,
     readBy: [req.user!.id],
     createdAt: now,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgInsertMessage(message);
+      conv.lastMessageAt = now;
+      await pgUpsertConversation(conv);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send message.' });
+      return;
+    }
+  } else {
+    conv.lastMessageAt = now;
+  }
   store.state.messages.push(message);
-  conv.lastMessageAt = now;
-  store.commitNow();
+  persistLocalIfFallback(true);
 
   pushWsEvent(recipientId, 'message:created', message);
   pushWsEvent(req.user!.id, 'message:created', message);
@@ -1482,7 +2345,11 @@ app.post('/api/notifications/read-all', requireAuth, (req: AuthRequest, res) => 
   for (const n of store.state.notifications) {
     if (n.userId === req.user!.id) n.read = true;
   }
-  store.commit();
+  if (supabaseDbActive) {
+    void pgMarkAllNotificationsRead(req.user!.id);
+  } else {
+    store.commit();
+  }
   res.json({ ok: true });
 });
 
@@ -1495,12 +2362,16 @@ app.patch('/api/notifications/:id/read', requireAuth, (req: AuthRequest, res) =>
     return;
   }
   n.read = true;
-  store.commit();
+  if (supabaseDbActive) {
+    void pgMarkNotificationRead(n.id, req.user!.id);
+  } else {
+    store.commit();
+  }
   res.json({ notification: n });
 });
 
 // ---------- Reports & Contact ----------
-app.post('/api/reports', requireAuth, (req: AuthRequest, res) => {
+app.post('/api/reports', requireAuth, async (req: AuthRequest, res) => {
   const parsed = reportCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid report details.' });
@@ -1508,7 +2379,7 @@ app.post('/api/reports', requireAuth, (req: AuthRequest, res) => {
   }
   const now = new Date().toISOString();
   const report = {
-    id: createId('rpt'),
+    id: newRecordId('rpt'),
     reporterId: req.user!.id,
     targetType: parsed.data.targetType,
     targetId: parsed.data.targetId,
@@ -1521,28 +2392,74 @@ app.post('/api/reports', requireAuth, (req: AuthRequest, res) => {
     createdAt: now,
     updatedAt: now,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertReport(report);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to submit report.' });
+      return;
+    }
+  }
   store.state.reports.unshift(report);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ report });
 });
 
-app.post('/api/contact', rateLimit('contact', 10, 60_000), (req, res) => {
+app.post('/api/contact', rateLimit('contact', 10, 60_000), async (req, res) => {
   const parsed = contactSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please complete all fields.' });
     return;
   }
   const submission = {
-    id: createId('cnt'),
+    id: newRecordId('cnt'),
     ...parsed.data,
     createdAt: new Date().toISOString(),
   };
   store.state.contacts.unshift(submission);
-  store.commitNow();
-  res.status(201).json({ ok: true, id: submission.id });
+  persistLocalIfFallback(true);
+
+  let emailed = false;
+  const recipient = store.state.websiteSettings.contactEmail?.trim();
+  if (isEmailDeliveryConfigured() && recipient) {
+    const html = `<div style="font-family:sans-serif;line-height:1.5;color:#111827;">
+      <h2>New RESellit Contact Message</h2>
+      <p><strong>From:</strong> ${escapeHtmlBasic(submission.name)} (${escapeHtmlBasic(submission.email)})</p>
+      <p><strong>Subject:</strong> ${escapeHtmlBasic(submission.subject)}</p>
+      <p style="white-space:pre-wrap;background:#f3f4f6;padding:12px;border-radius:8px;">${escapeHtmlBasic(submission.message)}</p>
+    </div>`;
+    const mailRes = await sendEmail({
+      to: recipient,
+      subject: `[RESellit Contact] ${submission.subject}`,
+      html,
+    });
+    emailed = mailRes.sent;
+  }
+
+  res.status(201).json({ ok: true, id: submission.id, emailed });
 });
 
 // ---------- Super Admin API (Server-Side RBAC + Activity Logs) ----------
+app.get('/api/admin/supabase-status', requireAdmin, async (_req, res) => {
+  const status = await checkSupabaseReadiness();
+  if (!supabaseDbActive && status.configured && status.tablesReady.length === 16 && status.tablesMissing.length === 0) {
+    await tryActivateSupabaseDb();
+  }
+  const hasPermissionDenied = Object.values(status.tableErrors || {}).some((msg) => msg.startsWith('42501'));
+  res.json({
+    ...status,
+    activeDbMode: supabaseDbActive
+      ? 'supabase_postgres'
+      : isProduction
+        ? 'supabase_unavailable'
+        : 'local_json_ephemeral',
+    permissionDeniedHint: hasPermissionDenied
+      ? 'Run supabase/GRANT_FIX.sql in Supabase SQL Editor to grant table privileges to service_role, authenticated, and anon.'
+      : null,
+    emailDeliveryConfigured: isEmailDeliveryConfigured(),
+  });
+});
+
 app.get('/api/admin/overview', requireAdmin, (_req, res) => {
   const users = store.state.profiles;
   const products = store.state.products;
@@ -1602,7 +2519,7 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
   });
 });
 
-app.patch('/api/admin/users/:id', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/users/:id', requireAdmin, async (req: AuthRequest, res) => {
   const target = store.state.profiles.find((p) => p.id === req.params.id);
   if (!target) {
     res.status(404).json({ error: 'User not found.' });
@@ -1615,7 +2532,22 @@ app.patch('/api/admin/users/:id', requireAdmin, (req: AuthRequest, res) => {
     }
     target.suspended = req.body.suspended;
     if (target.suspended) {
+      evictJwtCacheForUser(target.id);
       store.state.sessions = store.state.sessions.filter((s) => s.userId !== target.id);
+    }
+    if (supabaseDbActive) {
+      try {
+        await pgUpsertProfile(target);
+        const sb = getSupabaseAdmin();
+        if (sb) {
+          await sb.auth.admin.updateUserById(target.id, {
+            ban_duration: target.suspended ? '876000h' : 'none',
+          });
+        }
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update user.' });
+        return;
+      }
     }
     logAdminActivity(
       req.user!,
@@ -1626,8 +2558,66 @@ app.patch('/api/admin/users/:id', requireAdmin, (req: AuthRequest, res) => {
     );
   }
   target.updatedAt = new Date().toISOString();
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ user: toSelfProfile(target) });
+});
+
+app.delete('/api/admin/users/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const targetId = String(req.params.id || '');
+  const target = store.state.profiles.find((p) => p.id === targetId);
+  if (!target) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+  if (target.id === req.user!.id || isServerAdmin(target)) {
+    res.status(403).json({ error: 'Administrator accounts cannot be deleted here.' });
+    return;
+  }
+  if (supabaseDbActive) {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('favorites').delete().eq('user_id', targetId);
+        await sb.from('notifications').delete().eq('user_id', targetId);
+        await sb.from('reports').delete().eq('reporter_id', targetId);
+        const convIds = store.state.conversations
+          .filter((c) => c.buyerId === targetId || c.sellerId === targetId)
+          .map((c) => c.id);
+        for (const cid of convIds) {
+          await sb.from('messages').delete().eq('conversation_id', cid);
+          await sb.from('conversations').delete().eq('id', cid);
+        }
+        await sb.from('products').delete().eq('seller_id', targetId);
+        await sb.from('profiles').delete().eq('id', targetId);
+        const { error: authDelErr } = await sb.auth.admin.deleteUser(targetId);
+        if (authDelErr && !/not found/i.test(authDelErr.message)) {
+          console.error('Auth delete warning:', authDelErr.message);
+        }
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete user.' });
+        return;
+      }
+    }
+  }
+  evictJwtCacheForUser(targetId);
+  const removedConvIds = new Set(
+    store.state.conversations
+      .filter((c) => c.buyerId === targetId || c.sellerId === targetId)
+      .map((c) => c.id),
+  );
+  store.state.messages = store.state.messages.filter(
+    (m) => m.senderId !== targetId && !removedConvIds.has(m.conversationId),
+  );
+  store.state.conversations = store.state.conversations.filter((c) => !removedConvIds.has(c.id));
+  store.state.favorites = store.state.favorites.filter((f) => f.userId !== targetId);
+  store.state.notifications = store.state.notifications.filter((n) => n.userId !== targetId);
+  store.state.reports = store.state.reports.filter((r) => r.reporterId !== targetId);
+  store.state.products = store.state.products.filter((p) => p.sellerId !== targetId);
+  store.state.sessions = store.state.sessions.filter((s) => s.userId !== targetId);
+  store.state.profiles = store.state.profiles.filter((p) => p.id !== targetId);
+  logAdminActivity(req.user!, 'USER_DELETED', 'profile', targetId, `Deleted user ${target.fullName} (${target.email})`);
+  persistLocalIfFallback(true);
+  res.json({ ok: true, deletedId: targetId });
 });
 
 app.get('/api/admin/products', requireAdmin, (_req, res) => {
@@ -1638,7 +2628,7 @@ app.get('/api/admin/products', requireAdmin, (_req, res) => {
   res.json({ products });
 });
 
-app.patch('/api/admin/products/:id/status', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/products/:id/status', requireAdmin, async (req: AuthRequest, res) => {
   const product = store.state.products.find((p) => p.id === req.params.id);
   if (!product) {
     res.status(404).json({ error: 'Product not found.' });
@@ -1657,6 +2647,14 @@ app.patch('/api/admin/products/:id/status', requireAdmin, (req: AuthRequest, res
     product.isFeatured = req.body.isFeatured;
   }
   product.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertProduct(product);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update product status.' });
+      return;
+    }
+  }
   logAdminActivity(
     req.user!,
     'PRODUCT_STATUS_CHANGED',
@@ -1677,7 +2675,7 @@ app.patch('/api/admin/products/:id/status', requireAdmin, (req: AuthRequest, res
       linkPath: `/products/${product.id}`,
     });
   }
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ product: enrichProduct(product) });
 });
 
@@ -1693,7 +2691,7 @@ app.get('/api/admin/categories', requireAdmin, (_req, res) => {
   res.json({ categories });
 });
 
-app.post('/api/admin/categories', requireAdmin, (req: AuthRequest, res) => {
+app.post('/api/admin/categories', requireAdmin, async (req: AuthRequest, res) => {
   const parsed = categorySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid category.' });
@@ -1705,7 +2703,7 @@ app.post('/api/admin/categories', requireAdmin, (req: AuthRequest, res) => {
     return;
   }
   const cat = {
-    id: createId('cat'),
+    id: newRecordId('cat'),
     slug,
     name: parsed.data.name,
     description: parsed.data.description,
@@ -1714,13 +2712,21 @@ app.post('/api/admin/categories', requireAdmin, (req: AuthRequest, res) => {
     sortOrder: parsed.data.sortOrder,
     isActive: parsed.data.isActive,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertCategory(cat);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create category.' });
+      return;
+    }
+  }
   store.state.categories.push(cat);
   logAdminActivity(req.user!, 'CATEGORY_CREATED', 'category', cat.id, cat.name);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ category: cat });
 });
 
-app.patch('/api/admin/categories/:id', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/categories/:id', requireAdmin, async (req: AuthRequest, res) => {
   const cat = store.state.categories.find((c) => c.id === req.params.id);
   if (!cat) {
     res.status(404).json({ error: 'Category not found.' });
@@ -1737,12 +2743,20 @@ app.patch('/api/admin/categories/:id', requireAdmin, (req: AuthRequest, res) => 
   if (parsed.data.imageUrl !== undefined) cat.imageUrl = sanitizeUrl(parsed.data.imageUrl);
   if (parsed.data.sortOrder !== undefined) cat.sortOrder = parsed.data.sortOrder;
   if (parsed.data.isActive !== undefined) cat.isActive = parsed.data.isActive;
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertCategory(cat);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update category.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'CATEGORY_UPDATED', 'category', cat.id, cat.name);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ category: cat });
 });
 
-app.delete('/api/admin/categories/:id', requireAdmin, (req: AuthRequest, res) => {
+app.delete('/api/admin/categories/:id', requireAdmin, async (req: AuthRequest, res) => {
   const cat = store.state.categories.find((c) => c.id === req.params.id);
   if (!cat) {
     res.status(404).json({ error: 'Category not found.' });
@@ -1755,9 +2769,17 @@ app.delete('/api/admin/categories/:id', requireAdmin, (req: AuthRequest, res) =>
     });
     return;
   }
+  if (supabaseDbActive) {
+    try {
+      await pgDeleteCategory(cat.id);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete category.' });
+      return;
+    }
+  }
   store.state.categories = store.state.categories.filter((c) => c.id !== cat.id);
   logAdminActivity(req.user!, 'CATEGORY_DELETED', 'category', cat.id, cat.name);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ ok: true });
 });
 
@@ -1779,7 +2801,7 @@ app.get('/api/admin/reports', requireAdmin, (_req, res) => {
   res.json({ reports });
 });
 
-app.patch('/api/admin/reports/:id', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/reports/:id', requireAdmin, async (req: AuthRequest, res) => {
   const report = store.state.reports.find((r) => r.id === req.params.id);
   if (!report) {
     res.status(404).json({ error: 'Report not found.' });
@@ -1793,19 +2815,35 @@ app.patch('/api/admin/reports/:id', requireAdmin, (req: AuthRequest, res) => {
   const moderationAction = String(req.body?.moderationAction || '');
   if (moderationAction === 'remove_product' && report.targetType === 'product') {
     const prd = store.state.products.find((p) => p.id === report.targetId);
-    if (prd) prd.status = 'removed';
+    if (prd) {
+      prd.status = 'removed';
+      if (supabaseDbActive) await pgUpsertProduct(prd);
+    }
   } else if (moderationAction === 'suspend_user' && report.targetType === 'user') {
     const usr = store.state.profiles.find((p) => p.id === report.targetId);
     if (usr && usr.id !== req.user!.id) {
       usr.suspended = true;
+      evictJwtCacheForUser(usr.id);
       store.state.sessions = store.state.sessions.filter((s) => s.userId !== usr.id);
+      if (supabaseDbActive) {
+        await pgUpsertProfile(usr);
+        await getSupabaseAdmin()?.auth.admin.updateUserById(usr.id, { ban_duration: '876000h' });
+      }
     }
   }
   report.status = status as typeof report.status;
   report.resolutionNote = String(req.body?.resolutionNote || '').trim().slice(0, 500);
   report.actionTaken = moderationAction || report.actionTaken || '';
-  report.resolvedBy = req.user!.id;
+  report.resolvedBy = isEphemeralPasscodeAdmin(req.user!) ? null : req.user!.id;
   report.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertReport(report);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update report.' });
+      return;
+    }
+  }
   logAdminActivity(
     req.user!,
     'REPORT_MODERATED',
@@ -1813,12 +2851,12 @@ app.patch('/api/admin/reports/:id', requireAdmin, (req: AuthRequest, res) => {
     report.id,
     `${report.reason} -> ${report.status}${moderationAction ? ` (${moderationAction})` : ''}`,
   );
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ report });
 });
 
 // Website Settings CMS
-app.put('/api/admin/cms/settings', requireAdmin, (req: AuthRequest, res) => {
+app.put('/api/admin/cms/settings', requireAdmin, async (req: AuthRequest, res) => {
   const body = req.body ?? {};
   const s = store.state.websiteSettings;
   const str = (v: unknown, max: number, fb: string) =>
@@ -1860,13 +2898,21 @@ app.put('/api/admin/cms/settings', requireAdmin, (req: AuthRequest, res) => {
       .filter((l: { label: string }) => l.label.length > 0);
   }
   s.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgSaveSettings(s);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save website settings.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'SETTINGS_UPDATED', 'website_settings', 'singleton', `Currency: ${s.defaultCurrency}, Theme: ${s.themeMode}`);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ settings: s });
 });
 
 // Homepage CMS
-app.put('/api/admin/cms/homepage', requireAdmin, (req: AuthRequest, res) => {
+app.put('/api/admin/cms/homepage', requireAdmin, async (req: AuthRequest, res) => {
   const b = req.body ?? {};
   const h = store.state.homepageContent;
   const str = (v: unknown, max: number, fb: string) =>
@@ -1907,13 +2953,21 @@ app.put('/api/admin/cms/homepage', requireAdmin, (req: AuthRequest, res) => {
       .filter((t: { title: string }) => t.title.length > 0);
   }
   h.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgSaveHomepage(h);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save homepage content.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'HOMEPAGE_CMS_UPDATED', 'homepage_content', 'singleton', h.heroHeading);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ homepage: h });
 });
 
 // About Us CMS
-app.put('/api/admin/cms/about', requireAdmin, (req: AuthRequest, res) => {
+app.put('/api/admin/cms/about', requireAdmin, async (req: AuthRequest, res) => {
   const b = req.body ?? {};
   const a = store.state.aboutContent;
   const str = (v: unknown, max: number, fb: string) =>
@@ -1949,8 +3003,16 @@ app.put('/api/admin/cms/about', requireAdmin, (req: AuthRequest, res) => {
       .filter((m: { name: string }) => m.name.length > 0);
   }
   a.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgSaveAbout(a);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save about content.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'ABOUT_CMS_UPDATED', 'about_content', 'singleton', a.heading);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ about: a });
 });
 
@@ -1959,7 +3021,7 @@ app.get('/api/admin/banners', requireAdmin, (_req, res) => {
   res.json({ banners: store.state.siteBanners.slice().sort((a, b) => a.sortOrder - b.sortOrder) });
 });
 
-app.post('/api/admin/banners', requireAdmin, (req: AuthRequest, res) => {
+app.post('/api/admin/banners', requireAdmin, async (req: AuthRequest, res) => {
   const parsed = bannerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid banner.' });
@@ -1967,7 +3029,7 @@ app.post('/api/admin/banners', requireAdmin, (req: AuthRequest, res) => {
   }
   const now = new Date().toISOString();
   const banner = {
-    id: createId('bnr'),
+    id: newRecordId('bnr'),
     heading: parsed.data.heading,
     description: parsed.data.description,
     imageUrl: sanitizeUrl(parsed.data.imageUrl),
@@ -1978,13 +3040,21 @@ app.post('/api/admin/banners', requireAdmin, (req: AuthRequest, res) => {
     createdAt: now,
     updatedAt: now,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertBanner(banner);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create banner.' });
+      return;
+    }
+  }
   store.state.siteBanners.push(banner);
   logAdminActivity(req.user!, 'BANNER_CREATED', 'site_banner', banner.id, banner.heading);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ banner });
 });
 
-app.patch('/api/admin/banners/:id', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/banners/:id', requireAdmin, async (req: AuthRequest, res) => {
   const banner = store.state.siteBanners.find((b) => b.id === req.params.id);
   if (!banner) {
     res.status(404).json({ error: 'Banner not found.' });
@@ -2003,15 +3073,24 @@ app.patch('/api/admin/banners/:id', requireAdmin, (req: AuthRequest, res) => {
   if (parsed.data.isEnabled !== undefined) banner.isEnabled = parsed.data.isEnabled;
   if (parsed.data.sortOrder !== undefined) banner.sortOrder = parsed.data.sortOrder;
   banner.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertBanner(banner);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update banner.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'BANNER_UPDATED', 'site_banner', banner.id, banner.heading);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ banner });
 });
 
-app.delete('/api/admin/banners/:id', requireAdmin, (req: AuthRequest, res) => {
+app.delete('/api/admin/banners/:id', requireAdmin, async (req: AuthRequest, res) => {
+  if (supabaseDbActive) await pgDeleteBanner(String(req.params.id));
   store.state.siteBanners = store.state.siteBanners.filter((b) => b.id !== req.params.id);
   logAdminActivity(req.user!, 'BANNER_DELETED', 'site_banner', String(req.params.id), 'Removed banner');
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ ok: true });
 });
 
@@ -2020,7 +3099,7 @@ app.get('/api/admin/faqs', requireAdmin, (_req, res) => {
   res.json({ faqs: store.state.faqs.slice().sort((a, b) => a.sortOrder - b.sortOrder) });
 });
 
-app.post('/api/admin/faqs', requireAdmin, (req: AuthRequest, res) => {
+app.post('/api/admin/faqs', requireAdmin, async (req: AuthRequest, res) => {
   const parsed = faqSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid FAQ.' });
@@ -2028,18 +3107,26 @@ app.post('/api/admin/faqs', requireAdmin, (req: AuthRequest, res) => {
   }
   const now = new Date().toISOString();
   const faq = {
-    id: createId('faq'),
+    id: newRecordId('faq'),
     ...parsed.data,
     createdAt: now,
     updatedAt: now,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertFaq(faq);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create FAQ.' });
+      return;
+    }
+  }
   store.state.faqs.push(faq);
   logAdminActivity(req.user!, 'FAQ_CREATED', 'faq', faq.id, faq.question);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ faq });
 });
 
-app.patch('/api/admin/faqs/:id', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/faqs/:id', requireAdmin, async (req: AuthRequest, res) => {
   const faq = store.state.faqs.find((f) => f.id === req.params.id);
   if (!faq) {
     res.status(404).json({ error: 'FAQ not found.' });
@@ -2051,15 +3138,24 @@ app.patch('/api/admin/faqs/:id', requireAdmin, (req: AuthRequest, res) => {
     return;
   }
   Object.assign(faq, parsed.data, { updatedAt: new Date().toISOString() });
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertFaq(faq);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update FAQ.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'FAQ_UPDATED', 'faq', faq.id, faq.question);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ faq });
 });
 
-app.delete('/api/admin/faqs/:id', requireAdmin, (req: AuthRequest, res) => {
+app.delete('/api/admin/faqs/:id', requireAdmin, async (req: AuthRequest, res) => {
+  if (supabaseDbActive) await pgDeleteFaq(String(req.params.id));
   store.state.faqs = store.state.faqs.filter((f) => f.id !== req.params.id);
   logAdminActivity(req.user!, 'FAQ_DELETED', 'faq', String(req.params.id), 'Removed FAQ');
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ ok: true });
 });
 
@@ -2070,7 +3166,7 @@ app.get('/api/admin/developers', requireAdmin, (_req, res) => {
   });
 });
 
-app.post('/api/admin/developers', requireAdmin, (req: AuthRequest, res) => {
+app.post('/api/admin/developers', requireAdmin, async (req: AuthRequest, res) => {
   const parsed = developerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid developer profile.' });
@@ -2078,7 +3174,7 @@ app.post('/api/admin/developers', requireAdmin, (req: AuthRequest, res) => {
   }
   const now = new Date().toISOString();
   const dev = {
-    id: createId('dev'),
+    id: newRecordId('dev'),
     fullName: parsed.data.fullName,
     designation: parsed.data.designation,
     photoUrl: sanitizeUrl(parsed.data.photoUrl),
@@ -2099,13 +3195,21 @@ app.post('/api/admin/developers', requireAdmin, (req: AuthRequest, res) => {
     createdAt: now,
     updatedAt: now,
   };
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertDeveloper(dev);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save developer profile.' });
+      return;
+    }
+  }
   store.state.developerProfiles.push(dev);
   logAdminActivity(req.user!, 'DEVELOPER_ADDED', 'developer_profile', dev.id, dev.fullName);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.status(201).json({ developer: dev });
 });
 
-app.patch('/api/admin/developers/:id', requireAdmin, (req: AuthRequest, res) => {
+app.patch('/api/admin/developers/:id', requireAdmin, async (req: AuthRequest, res) => {
   const dev = store.state.developerProfiles.find((d) => d.id === req.params.id);
   if (!dev) {
     res.status(404).json({ error: 'Developer profile not found.' });
@@ -2136,15 +3240,24 @@ app.patch('/api/admin/developers/:id', requireAdmin, (req: AuthRequest, res) => 
   if (parsed.data.isVisible !== undefined) dev.isVisible = parsed.data.isVisible;
   if (parsed.data.sortOrder !== undefined) dev.sortOrder = parsed.data.sortOrder;
   dev.updatedAt = new Date().toISOString();
+  if (supabaseDbActive) {
+    try {
+      await pgUpsertDeveloper(dev);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update developer profile.' });
+      return;
+    }
+  }
   logAdminActivity(req.user!, 'DEVELOPER_UPDATED', 'developer_profile', dev.id, dev.fullName);
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ developer: dev });
 });
 
-app.delete('/api/admin/developers/:id', requireAdmin, (req: AuthRequest, res) => {
+app.delete('/api/admin/developers/:id', requireAdmin, async (req: AuthRequest, res) => {
+  if (supabaseDbActive) await pgDeleteDeveloper(String(req.params.id));
   store.state.developerProfiles = store.state.developerProfiles.filter((d) => d.id !== req.params.id);
   logAdminActivity(req.user!, 'DEVELOPER_DELETED', 'developer_profile', String(req.params.id), 'Removed developer profile');
-  store.commitNow();
+  persistLocalIfFallback(true);
   res.json({ ok: true });
 });
 
@@ -2186,23 +3299,25 @@ wss.on('connection', (ws, req) => {
   const cookies = parseCookieHeader(req.headers.cookie);
   const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
   if (cookieToken) {
-    const resolved = getAuthenticatedUserFromToken(cookieToken);
-    if (resolved) {
-      attachUser(resolved.user.id);
-    }
+    void getAuthenticatedUserFromToken(cookieToken).then((resolved) => {
+      if (resolved) {
+        attachUser(resolved.user.id);
+      }
+    });
   }
 
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(String(raw)) as { type?: string; token?: string };
       if (msg.type === 'auth' && typeof msg.token === 'string') {
-        const resolved = getAuthenticatedUserFromToken(msg.token);
-        if (!resolved) {
-          ws.send(JSON.stringify({ event: 'auth:error', payload: { error: 'Unauthorized' } }));
-          ws.close();
-          return;
-        }
-        attachUser(resolved.user.id);
+        void getAuthenticatedUserFromToken(msg.token).then((resolved) => {
+          if (!resolved) {
+            ws.send(JSON.stringify({ event: 'auth:error', payload: { error: 'Unauthorized' } }));
+            ws.close();
+            return;
+          }
+          attachUser(resolved.user.id);
+        });
       }
     } catch {
       // Ignore malformed frames
@@ -2220,6 +3335,20 @@ wss.on('connection', (ws, req) => {
 });
 
 async function startServer(): Promise<void> {
+  if (isSupabaseServerConfigured()) {
+    const activated = await tryActivateSupabaseDb();
+    if (!activated) {
+      console.error(
+        '[DB] Supabase credentials are configured, but PostgreSQL tables are missing or missing GRANT permissions (42501). ' +
+          'Run supabase/GRANT_FIX.sql (or updated supabase/RUN_THIS_ONCE.sql) in your Supabase SQL Editor.',
+      );
+    }
+  } else if (isProduction) {
+    console.error('[DB] CRITICAL: Supabase env vars are missing in production. Temporary JSON-file persistence is DISABLED.');
+  } else {
+    console.warn('[DB] Running in local development mode (Supabase env vars not set).');
+  }
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
@@ -2232,8 +3361,13 @@ async function startServer(): Promise<void> {
     });
   }
 
+  const modeLabel = supabaseDbActive
+    ? 'supabase_postgres'
+    : isProduction
+      ? 'supabase_unavailable'
+      : 'local_json_ephemeral';
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`RESellit server running on http://0.0.0.0:${PORT}`);
+    console.log(`RESellit server running on http://0.0.0.0:${PORT} [dbMode=${modeLabel}]`);
   });
 }
 

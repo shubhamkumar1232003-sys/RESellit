@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 interface RouterContextValue {
   path: string;
   search: string;
+  hash: string;
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }
 
@@ -12,33 +13,51 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const [locationState, setLocationState] = useState(() => ({
     path: window.location.pathname || '/',
     search: window.location.search || '',
+    hash: window.location.hash || '',
   }));
 
   useEffect(() => {
-    const onPopState = () => {
+    const sync = () => {
       setLocationState({
         path: window.location.pathname || '/',
         search: window.location.search || '',
+        hash: window.location.hash || '',
       });
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
   }, []);
 
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
     const url = new URL(to, window.location.origin);
+    const samePath = (url.pathname || '/') === (window.location.pathname || '/');
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
     if (options?.replace) {
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      window.history.replaceState({}, '', nextUrl);
     } else {
-      window.history.pushState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      window.history.pushState({}, '', nextUrl);
     }
-    setLocationState({ path: url.pathname || '/', search: url.search || '' });
+    setLocationState({
+      path: url.pathname || '/',
+      search: url.search || '',
+      hash: url.hash || '',
+    });
 
     if (url.hash) {
-      window.setTimeout(() => {
-        const el = document.getElementById(url.hash.slice(1));
+      const targetId = url.hash.slice(1);
+      const scrollToTarget = () => {
+        const el = document.getElementById(targetId);
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
+      };
+      if (samePath) {
+        scrollToTarget();
+      } else {
+        window.setTimeout(scrollToTarget, 80);
+      }
     } else {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }

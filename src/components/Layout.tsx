@@ -1,20 +1,74 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Menu, X, LogOut, LayoutDashboard, ShieldCheck, Bell, MessageSquare } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useRouter } from '../lib/router';
 import { useSiteConfig } from '../lib/siteConfig';
 
+type HomeSection = 'home' | 'categories' | 'how-it-works';
+
 export function Layout({ children }: { children: ReactNode }) {
   const { user, unreadNotifications, unreadMessages, logout } = useAuth();
-  const { path, navigate } = useRouter();
+  const { path, hash, navigate } = useRouter();
   const { config } = useSiteConfig();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<HomeSection>('home');
+
+  useEffect(() => {
+    if (path !== '/') return;
+    if (hash === '#categories') {
+      setActiveSection('categories');
+    } else if (hash === '#how-it-works') {
+      setActiveSection('how-it-works');
+    } else {
+      setActiveSection('home');
+    }
+  }, [path, hash]);
+
+  useEffect(() => {
+    if (path !== '/') return;
+    let rafId = 0;
+    const handleScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const howEl = document.getElementById('how-it-works');
+        const catEl = document.getElementById('categories');
+        const probeY = 180;
+        if (howEl && howEl.getBoundingClientRect().top <= probeY) {
+          setActiveSection('how-it-works');
+        } else if (catEl && catEl.getBoundingClientRect().top <= probeY) {
+          setActiveSection('categories');
+        } else {
+          setActiveSection('home');
+        }
+      });
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [path]);
 
   const settings = config.settings;
   const go = (to: string) => {
     setMobileOpen(false);
+    if (to === '/#categories') setActiveSection('categories');
+    else if (to === '/#how-it-works') setActiveSection('how-it-works');
+    else if (to === '/') setActiveSection('home');
     navigate(to);
   };
+
+  const isHomeActive = path === '/' && activeSection === 'home';
+  const isCategoriesActive = path === '/' && activeSection === 'categories';
+  const isHowItWorksActive = path === '/' && activeSection === 'how-it-works';
+
+  const navBtnClass = (active: boolean) =>
+    `px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer ${
+      active
+        ? 'bg-slate-900/10 dark:bg-white/12 text-slate-900 dark:text-white font-semibold'
+        : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70'
+    }`;
 
   const totalUnread = unreadNotifications + unreadMessages;
   const isMaintenanceBlocked =
@@ -23,7 +77,7 @@ export function Layout({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#090D16]/95 backdrop-blur-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <button
@@ -43,45 +97,44 @@ export function Layout({ children }: { children: ReactNode }) {
           </button>
 
           {/* Zone 2: 5 single-line nav links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav className="hidden md:flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
             <button
               type="button"
               onClick={() => go('/')}
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                path === '/' ? 'text-slate-900 dark:text-white font-semibold' : ''
-              }`}
+              aria-current={isHomeActive ? 'page' : undefined}
+              className={navBtnClass(isHomeActive)}
             >
               Home
             </button>
             <button
               type="button"
               onClick={() => go('/explore')}
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                path.startsWith('/explore') ? 'text-slate-900 dark:text-white font-semibold' : ''
-              }`}
+              aria-current={path.startsWith('/explore') ? 'page' : undefined}
+              className={navBtnClass(path.startsWith('/explore'))}
             >
               Explore
             </button>
             <button
               type="button"
               onClick={() => go('/#categories')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-current={isCategoriesActive ? 'page' : undefined}
+              className={navBtnClass(isCategoriesActive)}
             >
               Categories
             </button>
             <button
               type="button"
               onClick={() => go('/#how-it-works')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-current={isHowItWorksActive ? 'page' : undefined}
+              className={navBtnClass(isHowItWorksActive)}
             >
               How It Works
             </button>
             <button
               type="button"
               onClick={() => go('/about')}
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                path === '/about' ? 'text-slate-900 dark:text-white font-semibold' : ''
-              }`}
+              aria-current={path === '/about' ? 'page' : undefined}
+              className={navBtnClass(path === '/about')}
             >
               About Us
             </button>
@@ -94,7 +147,12 @@ export function Layout({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => go('/dashboard')}
-                  className="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
+                  aria-current={path.startsWith('/dashboard') ? 'page' : undefined}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                    path.startsWith('/dashboard')
+                      ? 'bg-slate-900/10 dark:bg-white/12 text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                  }`}
                 >
                   <LayoutDashboard className="w-4 h-4" />
                   <span>Dashboard</span>
@@ -115,7 +173,12 @@ export function Layout({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => go('/auth')}
-                  className="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-current={path.startsWith('/auth') ? 'page' : undefined}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    path.startsWith('/auth')
+                      ? 'bg-slate-900/10 dark:bg-white/12 text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
                 >
                   Sign In
                 </button>
@@ -144,17 +207,22 @@ export function Layout({ children }: { children: ReactNode }) {
         {mobileOpen && (
           <div className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] px-4 py-4 space-y-2">
             {[
-              { label: 'Home', to: '/' },
-              { label: 'Explore Products', to: '/explore' },
-              { label: 'Categories', to: '/#categories' },
-              { label: 'How It Works', to: '/#how-it-works' },
-              { label: 'About Us', to: '/about' },
+              { label: 'Home', to: '/', active: isHomeActive },
+              { label: 'Explore Products', to: '/explore', active: path.startsWith('/explore') },
+              { label: 'Categories', to: '/#categories', active: isCategoriesActive },
+              { label: 'How It Works', to: '/#how-it-works', active: isHowItWorksActive },
+              { label: 'About Us', to: '/about', active: path === '/about' },
             ].map((item) => (
               <button
                 key={item.to}
                 type="button"
+                aria-current={item.active ? 'page' : undefined}
                 onClick={() => go(item.to)}
-                className="block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
+                  item.active
+                    ? 'bg-slate-900/10 dark:bg-white/12 text-slate-900 dark:text-white font-semibold'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                }`}
               >
                 {item.label}
               </button>
@@ -231,7 +299,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </header>
 
       {settings.maintenanceMode && user?.role === 'admin' && (
-        <div className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 text-center text-xs text-amber-200">
+        <div className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 text-center text-xs text-amber-900 dark:text-amber-200">
           Maintenance mode is enabled — only administrators can browse public pages right now.
         </div>
       )}
@@ -368,7 +436,6 @@ export function Layout({ children }: { children: ReactNode }) {
 
           <div className="mt-12 pt-6 border-t border-slate-200 dark:border-slate-800/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
             <p>© {new Date().getFullYear()} {settings.footerCopyright}</p>
-            <p>Sample catalog items are labeled Demo Listing · Currency: {settings.defaultCurrency}.</p>
           </div>
         </div>
       </footer>

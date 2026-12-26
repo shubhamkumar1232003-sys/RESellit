@@ -68,7 +68,7 @@ export function ProductCard({ product, onWishlistChange }: ProductCardProps) {
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#121a2d] to-[#0b101d] text-slate-500 p-4 text-center">
-            <Package className="w-8 h-8 mb-2 text-slate-400" />
+            <Package className="w-8 h-8 mb-2 text-slate-600 dark:text-slate-400" />
             <span className="text-xs line-clamp-2">{product.title}</span>
           </div>
         )}
@@ -76,9 +76,12 @@ export function ProductCard({ product, onWishlistChange }: ProductCardProps) {
         <button
           type="button"
           onClick={handleToggleWishlist}
+          aria-pressed={favorited}
           aria-label={favorited ? 'Remove from wishlist' : 'Add to wishlist'}
-          className={`absolute top-3 right-3 p-2.5 rounded-xl bg-[#090D16]/80 border border-slate-700/60 transition-colors cursor-pointer ${
-            favorited ? 'text-[#B8FF2C]' : 'text-slate-200 hover:text-white'
+          className={`absolute top-3 right-3 p-2.5 rounded-xl border cursor-pointer ${
+            favorited
+              ? 'bg-[#B8FF2C]/25 dark:bg-[#B8FF2C]/20 border-[#B8FF2C] text-slate-900 dark:text-[#B8FF2C]'
+              : 'bg-white/90 dark:bg-[#090D16]/85 border-slate-300/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white'
           }`}
         >
           <Heart className="w-4 h-4" fill={favorited ? 'currentColor' : 'none'} />

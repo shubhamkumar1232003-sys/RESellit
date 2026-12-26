@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { DeveloperDirectory } from '../components/DeveloperDirectory';
 import { apiRequest } from '../lib/api';
 import { useRouter } from '../lib/router';
 import { useSiteConfig } from '../lib/siteConfig';
@@ -24,7 +24,7 @@ export function AboutPage() {
       {about.images.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {about.images.map((img, i) => (
-            <div key={img + i} className="aspect-[16/10] rounded-2xl overflow-hidden border border-slate-700/50">
+            <div key={img + i} className="aspect-[16/10] rounded-2xl overflow-hidden border border-slate-300/50 dark:border-slate-700/50">
               <img src={img} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
             </div>
           ))}
@@ -101,58 +101,16 @@ export function AboutPage() {
       )}
 
       {config.developers.length > 0 && (
-        <div className="pt-8 border-t border-slate-200 dark:border-slate-800 space-y-5">
-          <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            About the Developer
-          </h2>
-          {config.developers.map((dev) => (
-            <div key={dev.id} className="rounded-2xl glass-surface p-6 flex flex-col sm:flex-row gap-6">
-              {dev.photoUrl ? (
-                <img
-                  src={dev.photoUrl}
-                  alt={dev.fullName}
-                  referrerPolicy="no-referrer"
-                  className="w-28 h-28 rounded-2xl object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-28 h-28 rounded-2xl bg-slate-800 flex items-center justify-center shrink-0 font-display text-3xl font-bold text-accent">
-                  {dev.fullName.charAt(0).toUpperCase()}
-                </div>
-              )}
-              <div className="space-y-3">
-                <div>
-                  <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                    {dev.fullName}
-                  </h3>
-                  {dev.designation && <p className="text-xs text-accent">{dev.designation}</p>}
-                </div>
-                {dev.shortIntro && (
-                  <p className="text-sm text-slate-700 dark:text-slate-300">{dev.shortIntro}</p>
-                )}
-                {dev.biography && (
-                  <p className="text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line">
-                    {dev.biography}
-                  </p>
-                )}
-                {dev.projects.length > 0 && (
-                  <div className="pt-2 space-y-1.5">
-                    <p className="text-xs font-semibold text-slate-500">Projects</p>
-                    {dev.projects.map((p, i) => (
-                      <div key={p.title + i} className="text-xs text-slate-600 dark:text-slate-300">
-                        <span className="font-semibold">{p.title}</span>
-                        {p.description ? ` — ${p.description}` : ''}
-                        {p.url && (
-                          <a href={p.url} target="_blank" rel="noreferrer" className="ml-2 text-accent inline-flex items-center gap-0.5 hover:underline">
-                            Link <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
+        <div className="pt-8 border-t border-slate-200 dark:border-slate-800">
+          <DeveloperDirectory
+            developers={config.developers}
+            heading={config.developers.length > 1 ? 'About the Developers' : 'About the Developer'}
+            subheading={
+              config.developers.length > 1
+                ? 'Select any profile arrow to expand full details and scroll smoothly through the team.'
+                : undefined
+            }
+          />
         </div>
       )}
 
@@ -198,12 +156,12 @@ export function ContactPage() {
         </p>
       </div>
       {sent && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-200">
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-900 dark:text-emerald-200">
           Thanks for reaching out! Your message has been saved for the support team.
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200">
           {error}
         </div>
       )}

@@ -34,6 +34,10 @@ export function generateOpaqueToken(): string {
   return crypto.randomBytes(32).toString('base64url');
 }
 
+export function generateSixDigitOtp(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
 export function hashToken(token: string): string {
   return crypto.createHmac('sha256', getHmacSecret()).update(token).digest('hex');
 }
@@ -43,9 +47,10 @@ export function hashStableToken(token: string): string {
 }
 
 export function verifyEnvPasscode(candidate: string): boolean {
-  const configured = process.env['ADMIN_PASSCODE'];
-  if (!configured || !configured.trim()) return false;
-  const a = Buffer.from(candidate);
+  const configured = (process.env['ADMIN_PASSCODE'] || '').trim();
+  const input = (candidate || '').trim();
+  if (!configured || !input) return false;
+  const a = Buffer.from(input);
   const b = Buffer.from(configured);
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
@@ -57,6 +62,10 @@ export function sessionExpiryIso(): string {
 
 export function actionTokenExpiryIso(): string {
   return new Date(Date.now() + ACTION_TOKEN_TTL_MS).toISOString();
+}
+
+export function otpExpiryIso(): string {
+  return new Date(Date.now() + 1000 * 60 * 10).toISOString();
 }
 
 export function sanitizeUrl(raw: string): string {

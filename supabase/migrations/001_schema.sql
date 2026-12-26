@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS public.website_settings (
   tagline TEXT NOT NULL DEFAULT 'Buy Smart. Sell Easy.',
   logo_url TEXT NOT NULL DEFAULT '',
   favicon_url TEXT NOT NULL DEFAULT '',
-  contact_email TEXT NOT NULL DEFAULT 'support@resellit.campus',
+  contact_email TEXT NOT NULL DEFAULT 'shubhamkumar1232003@gmail.com',
   contact_phone TEXT NOT NULL DEFAULT '',
   college_info TEXT NOT NULL DEFAULT 'Built for Indian College Campuses',
   default_currency TEXT NOT NULL DEFAULT 'INR' CHECK (default_currency IN ('INR', 'USD', 'EUR')),
