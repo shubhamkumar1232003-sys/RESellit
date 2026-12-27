@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, Trash2, Upload } from 'lucide-react';
-import { apiRequest, formatCurrency } from '../lib/api';
+import { apiRequest, formatCurrency, uploadImageFile } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useRouter } from '../lib/router';
 import type { Category, ContactPreference, Product, ProductCondition } from '../types';
@@ -36,6 +36,7 @@ export function SellPage() {
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unauthorizedEdit, setUnauthorizedEdit] = useState(false);
 
   useEffect(() => {
     void apiRequest<{ categories: Category[] }>('/api/categories')
@@ -50,9 +51,20 @@ export function SellPage() {
   }, [user, college]);
 
   useEffect(() => {
-    if (!editId) return;
+    if (!editId) {
+      setUnauthorizedEdit(false);
+      return;
+    }
+    let active = true;
     void apiRequest<{ product: Product }>(`/api/products/${editId}`)
       .then(({ product }) => {
+        if (!active) return;
+        if (user && product.sellerId !== user.id && user.role !== 'admin') {
+          setUnauthorizedEdit(true);
+          setError('You can only edit your own listings.');
+          return;
+        }
+        setUnauthorizedEdit(false);
         setTitle(product.title);
         setCategorySlug(product.categorySlug);
         setDescription(product.description);
@@ -64,8 +76,14 @@ export function SellPage() {
         setLocation(product.location);
         setContactPreference(product.contactPreference);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load listing.'));
-  }, [editId]);
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to load listing.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [editId, user]);
 
   if (authLoading) {
     return (
@@ -95,31 +113,37 @@ export function SellPage() {
     );
   }
 
+  if (unauthorizedEdit) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">Cannot edit this listing</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          You can only edit listings that belong to your account.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/dashboard?tab=listings')}
+          className="px-6 py-3 rounded-xl bg-[#B8FF2C] text-[#090D16] text-sm font-semibold hover:bg-[#C8FF59] cursor-pointer"
+        >
+          Go to My Listings
+        </button>
+      </div>
+    );
+  }
+
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Please select a JPEG, PNG, or WebP image.');
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setError('Each image must be smaller than 2 MB.');
+    if (images.length >= 6) {
+      setError('You can attach up to 6 images per listing.');
+      e.target.value = '';
       return;
     }
     setUploading(true);
     setError(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Could not read file.'));
-        reader.readAsDataURL(file);
-      });
-      const res = await apiRequest<{ url: string }>('/api/uploads', {
-        method: 'POST',
-        body: JSON.stringify({ dataUrl }),
-      });
-      setImages((prev) => [...prev.slice(0, 5), res.url]);
+      const url = await uploadImageFile(file, '/api/uploads', 2 * 1024 * 1024);
+      setImages((prev) => [...prev.slice(0, 5), url]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Image upload failed.');
     } finally {
@@ -143,8 +167,19 @@ export function SellPage() {
     if (s === 2) {
       const numPrice = Number(price);
       if (!Number.isFinite(numPrice) || numPrice <= 0) {
-        setError('Please enter a valid selling price.');
+        setError('Please enter a valid selling price greater than 0.');
         return false;
+      }
+      if (originalPrice.trim() !== '') {
+        const numOrig = Number(originalPrice);
+        if (!Number.isFinite(numOrig) || numOrig <= 0) {
+          setError('Original MRP must be a valid positive number.');
+          return false;
+        }
+        if (numOrig < numPrice) {
+          setError('Original MRP should be greater than or equal to the selling price.');
+          return false;
+        }
       }
     }
     if (s === 3) {
@@ -163,7 +198,8 @@ export function SellPage() {
   };
 
   const handlePublish = async () => {
-    if (!validateStep(4)) return;
+    if (submitting || uploading) return;
+    if (!validateStep(1) || !validateStep(2) || !validateStep(3) || !validateStep(4)) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -339,12 +375,18 @@ export function SellPage() {
 
         {step === 3 && (
           <div className="space-y-5">
-            <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-600 bg-slate-100/70 dark:bg-[#0C1220]/70 p-8 text-center hover:border-[#B8FF2C] transition-colors cursor-pointer">
-              <Upload className="w-6 h-6 text-lime-700 dark:text-[#B8FF2C]" />
+            <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-400 dark:border-slate-600 bg-slate-100/70 dark:bg-[#0C1220]/70 p-8 text-center hover:border-[#B8FF2C] transition-colors cursor-pointer">
+              <Upload className={`w-6 h-6 text-lime-700 dark:text-[#B8FF2C] ${uploading ? 'animate-bounce' : ''}`} />
               <span className="text-sm font-medium text-slate-900 dark:text-white">
-                {uploading ? 'Uploading image...' : 'Click to upload product photo'}
+                {uploading
+                  ? `Uploading & optimizing photo... (${images.length}/6)`
+                  : images.length >= 6
+                    ? 'Maximum 6 photos added'
+                    : `Click to upload product photo (${images.length}/6)`}
               </span>
-              <span className="text-xs text-slate-600 dark:text-slate-400">JPEG, PNG, or WebP · Max 2 MB per photo</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400">
+                JPEG, PNG, or WebP · Automatically compressed for fast upload
+              </span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -401,7 +443,7 @@ export function SellPage() {
           <div className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-200 block">College / University</label>
+                <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">College / University</label>
                 <input
                   type="text"
                   value={college}
@@ -411,7 +453,7 @@ export function SellPage() {
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-200 block">Campus Meetup Spot</label>
+                <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Campus Meetup Spot</label>
                 <input
                   type="text"
                   value={location}
@@ -423,7 +465,7 @@ export function SellPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium text-slate-200 block">Contact Preference</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200 block">Contact Preference</label>
               <select
                 value={contactPreference}
                 onChange={(e) => setContactPreference(e.target.value as ContactPreference)}

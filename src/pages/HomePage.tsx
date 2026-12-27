@@ -459,8 +459,8 @@ export function HomePage() {
               heading={config.developers.length > 1 ? 'Meet the Developers' : 'Meet the Developer'}
               subheading={
                 config.developers.length > 1
-                  ? `Click any arrow below to expand a developer profile behind ${settings.siteName}.`
-                  : `The builder behind ${settings.siteName}.`
+                  ? `Click to expand all developer profiles behind ${settings.siteName}.`
+                  : `Click to view the builder behind ${settings.siteName}.`
               }
             />
           </div>

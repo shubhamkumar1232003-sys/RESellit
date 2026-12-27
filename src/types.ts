@@ -79,6 +79,19 @@ export interface Message {
   body: string;
   readBy: string[];
   createdAt: string;
+  senderName?: string;
+  senderAvatarUrl?: string;
+  productId?: string;
+  productTitle?: string;
+  productImage?: string;
+  productPrice?: number;
+}
+
+export interface ConversationReadPayload {
+  conversationId: string;
+  readerId: string;
+  messageIds: string[];
+  readAt: string;
 }
 
 export interface Conversation {
@@ -98,6 +111,26 @@ export interface Conversation {
     image: string;
     status: ProductStatus;
   } | null;
+}
+
+export interface DashboardOverview {
+  stats: {
+    activeListings: number;
+    soldListings: number;
+    pendingListings: number;
+    archivedListings: number;
+    totalViews: number;
+    wishlistCount: number;
+    totalConversations: number;
+    buyerConversations: number;
+    sellerConversations: number;
+    unreadMessages: number;
+    unreadNotifications: number;
+  };
+  recentConversations: Conversation[];
+  recentNotifications: NotificationItem[];
+  purchases: Conversation[];
+  sales: Conversation[];
 }
 
 export interface NotificationItem {

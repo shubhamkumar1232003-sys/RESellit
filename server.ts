@@ -34,6 +34,7 @@ import {
   pgDeleteCategory,
   pgDeleteDeveloper,
   pgDeleteFaq,
+  pgDeleteNotification,
   pgDeleteProduct,
   pgIncrementProductViews,
   pgInsertAdminLog,
@@ -66,6 +67,8 @@ import {
 } from './server/supabase.ts';
 import type {
   AdminActivityLogRecord,
+  ConversationRecord,
+  MessageRecord,
   NotificationRecord,
   ProductCondition,
   ProductRecord,
@@ -222,6 +225,101 @@ function logAdminActivity(
   if (supabaseDbActive) {
     void pgInsertAdminLog(entry);
   }
+}
+
+function countUnreadForUser(userId: string): {
+  unreadNotifications: number;
+  unreadMessages: number;
+} {
+  const unreadNotifications = store.state.notifications.filter(
+    (n) => n.userId === userId && !n.read,
+  ).length;
+  const unreadMessages = store.state.messages.filter((m) => {
+    const conv = store.state.conversations.find((c) => c.id === m.conversationId);
+    if (!conv) return false;
+    if (conv.buyerId !== userId && conv.sellerId !== userId) return false;
+    return m.senderId !== userId && !m.readBy.includes(userId);
+  }).length;
+  return { unreadNotifications, unreadMessages };
+}
+
+function buildConversationSummary(conv: ConversationRecord, userId: string) {
+  const otherId = conv.buyerId === userId ? conv.sellerId : conv.buyerId;
+  const other = store.state.profiles.find((p) => p.id === otherId);
+  const product = store.state.products.find((p) => p.id === conv.productId);
+  const messages = store.state.messages
+    .filter((m) => m.conversationId === conv.id)
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  const lastMessage = messages[messages.length - 1] ?? null;
+  const unreadCount = messages.filter(
+    (m) => m.senderId !== userId && !m.readBy.includes(userId),
+  ).length;
+  return {
+    ...conv,
+    unreadCount,
+    lastMessage,
+    otherUser: other
+      ? toPublicProfile(other)
+      : {
+          id: otherId,
+          fullName: 'Former Member',
+          college: '',
+          bio: '',
+          avatarUrl: '',
+          emailVerified: false,
+          isDemo: false,
+          createdAt: conv.createdAt,
+        },
+    product: product
+      ? {
+          id: product.id,
+          title: product.title,
+          price: product.price,
+          image: product.images[0] || '',
+          status: product.status,
+        }
+      : null,
+  };
+}
+
+function enrichMessageEvent(message: MessageRecord, conv: ConversationRecord, sender: ProfileRecord) {
+  const product = store.state.products.find((p) => p.id === conv.productId);
+  return {
+    ...message,
+    senderName: sender.fullName,
+    senderAvatarUrl: sender.avatarUrl || '',
+    productId: conv.productId,
+    productTitle: product?.title || 'Listing',
+    productImage: product?.images[0] || '',
+    productPrice: product?.price ?? 0,
+  };
+}
+
+function markConversationMessagesRead(conv: ConversationRecord, readerId: string): string[] {
+  const updatedIds: string[] = [];
+  for (const m of store.state.messages) {
+    if (m.conversationId !== conv.id) continue;
+    if (m.senderId !== readerId && !m.readBy.includes(readerId)) {
+      m.readBy.push(readerId);
+      updatedIds.push(m.id);
+      if (supabaseDbActive) {
+        void pgUpdateMessageReadBy(m.id, m.readBy);
+      }
+    }
+  }
+  if (updatedIds.length > 0) {
+    persistLocalIfFallback();
+    const otherId = conv.buyerId === readerId ? conv.sellerId : conv.buyerId;
+    const readPayload = {
+      conversationId: conv.id,
+      readerId,
+      messageIds: updatedIds,
+      readAt: new Date().toISOString(),
+    };
+    pushWsEvent(otherId, 'message:read', readPayload);
+    pushWsEvent(readerId, 'unread:updated', countUnreadForUser(readerId));
+  }
+  return updatedIds;
 }
 
 function createNotification(params: {
@@ -1268,19 +1366,58 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
-  const unreadNotifications = store.state.notifications.filter(
-    (n) => n.userId === req.user!.id && !n.read,
-  ).length;
-  const unreadMessages = store.state.messages.filter((m) => {
-    const conv = store.state.conversations.find((c) => c.id === m.conversationId);
-    if (!conv) return false;
-    if (conv.buyerId !== req.user!.id && conv.sellerId !== req.user!.id) return false;
-    return m.senderId !== req.user!.id && !m.readBy.includes(req.user!.id);
-  }).length;
+  const { unreadNotifications, unreadMessages } = countUnreadForUser(req.user!.id);
   res.json({
     user: toSelfProfile(req.user!),
     unreadNotifications,
     unreadMessages,
+  });
+});
+
+app.get('/api/dashboard/overview', requireAuth, (req: AuthRequest, res) => {
+  const userId = req.user!.id;
+  const myProducts = store.state.products.filter(
+    (p) => p.sellerId === userId && p.status !== 'removed',
+  );
+  const activeListings = myProducts.filter((p) => p.status === 'active').length;
+  const soldListings = myProducts.filter((p) => p.status === 'sold').length;
+  const pendingListings = myProducts.filter((p) => p.status === 'pending').length;
+  const archivedListings = myProducts.filter((p) => p.status === 'archived').length;
+  const totalViews = myProducts.reduce((sum, p) => sum + (p.views || 0), 0);
+  const wishlistCount = store.state.favorites.filter((f) => f.userId === userId).length;
+
+  const allConversations = store.state.conversations
+    .filter((c) => c.buyerId === userId || c.sellerId === userId)
+    .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime())
+    .map((conv) => buildConversationSummary(conv, userId));
+
+  const recentNotifications = store.state.notifications
+    .filter((n) => n.userId === userId)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 8);
+
+  const { unreadNotifications, unreadMessages } = countUnreadForUser(userId);
+  const purchases = allConversations.filter((c) => c.buyerId === userId);
+  const sales = allConversations.filter((c) => c.sellerId === userId);
+
+  res.json({
+    stats: {
+      activeListings,
+      soldListings,
+      pendingListings,
+      archivedListings,
+      totalViews,
+      wishlistCount,
+      totalConversations: allConversations.length,
+      buyerConversations: purchases.length,
+      sellerConversations: sales.length,
+      unreadMessages,
+      unreadNotifications,
+    },
+    recentConversations: allConversations.slice(0, 6),
+    recentNotifications,
+    purchases,
+    sales,
   });
 });
 
@@ -2108,44 +2245,7 @@ app.get('/api/conversations', requireAuth, (req: AuthRequest, res) => {
   const list = store.state.conversations
     .filter((c) => c.buyerId === userId || c.sellerId === userId)
     .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime())
-    .map((conv) => {
-      const otherId = conv.buyerId === userId ? conv.sellerId : conv.buyerId;
-      const other = store.state.profiles.find((p) => p.id === otherId);
-      const product = store.state.products.find((p) => p.id === conv.productId);
-      const messages = store.state.messages
-        .filter((m) => m.conversationId === conv.id)
-        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-      const lastMessage = messages[messages.length - 1] ?? null;
-      const unreadCount = messages.filter(
-        (m) => m.senderId !== userId && !m.readBy.includes(userId),
-      ).length;
-      return {
-        ...conv,
-        unreadCount,
-        lastMessage,
-        otherUser: other
-          ? toPublicProfile(other)
-          : {
-              id: otherId,
-              fullName: 'Former Member',
-              college: '',
-              bio: '',
-              avatarUrl: '',
-              emailVerified: false,
-              isDemo: false,
-              createdAt: conv.createdAt,
-            },
-        product: product
-          ? {
-              id: product.id,
-              title: product.title,
-              price: product.price,
-              image: product.images[0] || '',
-              status: product.status,
-            }
-          : null,
-      };
-    });
+    .map((conv) => buildConversationSummary(conv, userId));
   res.json({ conversations: list });
 });
 
@@ -2229,7 +2329,12 @@ app.post('/api/conversations', requireAuth, async (req: AuthRequest, res) => {
       conv.lastMessageAt = now;
     }
     store.state.messages.push(createdMessage);
-    pushWsEvent(product.sellerId, 'message:created', createdMessage);
+    const enriched = enrichMessageEvent(createdMessage, conv, req.user!);
+    pushWsEvent(product.sellerId, 'message:created', enriched);
+    pushWsEvent(req.user!.id, 'message:created', enriched);
+    pushWsEvent(product.sellerId, 'conversation:updated', buildConversationSummary(conv, product.sellerId));
+    pushWsEvent(req.user!.id, 'conversation:updated', buildConversationSummary(conv, req.user!.id));
+    pushWsEvent(product.sellerId, 'unread:updated', countUnreadForUser(product.sellerId));
     createNotification({
       userId: product.sellerId,
       type: 'message',
@@ -2237,9 +2342,16 @@ app.post('/api/conversations', requireAuth, async (req: AuthRequest, res) => {
       body: `${req.user!.fullName}: ${body.slice(0, 90)}`,
       linkPath: `/dashboard?tab=messages&conv=${conv.id}`,
     });
+  } else if (isNewConv) {
+    pushWsEvent(product.sellerId, 'conversation:updated', buildConversationSummary(conv, product.sellerId));
+    pushWsEvent(req.user!.id, 'conversation:updated', buildConversationSummary(conv, req.user!.id));
   }
   persistLocalIfFallback(true);
-  res.status(201).json({ conversation: conv, message: createdMessage });
+  res.status(isNewConv ? 201 : 200).json({
+    conversation: buildConversationSummary(conv, req.user!.id),
+    message: createdMessage,
+    isNew: isNewConv,
+  });
 });
 
 app.get('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res) => {
@@ -2256,18 +2368,31 @@ app.get('/api/conversations/:id/messages', requireAuth, (req: AuthRequest, res) 
     .filter((m) => m.conversationId === conv.id)
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
-  let markedRead = false;
-  for (const m of messages) {
-    if (m.senderId !== req.user!.id && !m.readBy.includes(req.user!.id)) {
-      m.readBy.push(req.user!.id);
-      markedRead = true;
-      if (supabaseDbActive) {
-        void pgUpdateMessageReadBy(m.id, m.readBy);
-      }
-    }
+  const shouldMarkRead = req.query.markRead !== 'false';
+  const markedIds = shouldMarkRead ? markConversationMessagesRead(conv, req.user!.id) : [];
+  res.json({
+    messages,
+    markedReadIds: markedIds,
+    ...countUnreadForUser(req.user!.id),
+  });
+});
+
+app.post('/api/conversations/:id/read', requireAuth, (req: AuthRequest, res) => {
+  const conv = store.state.conversations.find((c) => c.id === req.params.id);
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
   }
-  if (markedRead) persistLocalIfFallback();
-  res.json({ messages });
+  if (conv.buyerId !== req.user!.id && conv.sellerId !== req.user!.id) {
+    res.status(403).json({ error: 'Access denied.' });
+    return;
+  }
+  const markedReadIds = markConversationMessagesRead(conv, req.user!.id);
+  res.json({
+    ok: true,
+    markedReadIds,
+    ...countUnreadForUser(req.user!.id),
+  });
 });
 
 app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest, res) => {
@@ -2296,7 +2421,7 @@ app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest
   }
 
   const now = new Date().toISOString();
-  const message = {
+  const message: MessageRecord = {
     id: newRecordId('msg'),
     conversationId: conv.id,
     senderId: req.user!.id,
@@ -2319,8 +2444,12 @@ app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest
   store.state.messages.push(message);
   persistLocalIfFallback(true);
 
-  pushWsEvent(recipientId, 'message:created', message);
-  pushWsEvent(req.user!.id, 'message:created', message);
+  const enriched = enrichMessageEvent(message, conv, req.user!);
+  pushWsEvent(recipientId, 'message:created', enriched);
+  pushWsEvent(req.user!.id, 'message:created', enriched);
+  pushWsEvent(recipientId, 'conversation:updated', buildConversationSummary(conv, recipientId));
+  pushWsEvent(req.user!.id, 'conversation:updated', buildConversationSummary(conv, req.user!.id));
+  pushWsEvent(recipientId, 'unread:updated', countUnreadForUser(recipientId));
   createNotification({
     userId: recipientId,
     type: 'message',
@@ -2329,7 +2458,7 @@ app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest
     linkPath: `/dashboard?tab=messages&conv=${conv.id}`,
   });
 
-  res.status(201).json({ message });
+  res.status(201).json({ message: enriched });
 });
 
 // ---------- Notifications ----------
@@ -2337,7 +2466,9 @@ app.get('/api/notifications', requireAuth, (req: AuthRequest, res) => {
   res.json({
     notifications: store.state.notifications
       .filter((n) => n.userId === req.user!.id)
-      .slice(0, 60),
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 80),
+    ...countUnreadForUser(req.user!.id),
   });
 });
 
@@ -2350,7 +2481,8 @@ app.post('/api/notifications/read-all', requireAuth, (req: AuthRequest, res) => 
   } else {
     store.commit();
   }
-  res.json({ ok: true });
+  pushWsEvent(req.user!.id, 'unread:updated', countUnreadForUser(req.user!.id));
+  res.json({ ok: true, ...countUnreadForUser(req.user!.id) });
 });
 
 app.patch('/api/notifications/:id/read', requireAuth, (req: AuthRequest, res) => {
@@ -2367,7 +2499,26 @@ app.patch('/api/notifications/:id/read', requireAuth, (req: AuthRequest, res) =>
   } else {
     store.commit();
   }
-  res.json({ notification: n });
+  pushWsEvent(req.user!.id, 'unread:updated', countUnreadForUser(req.user!.id));
+  res.json({ notification: n, ...countUnreadForUser(req.user!.id) });
+});
+
+app.delete('/api/notifications/:id', requireAuth, (req: AuthRequest, res) => {
+  const idx = store.state.notifications.findIndex(
+    (item) => item.id === req.params.id && item.userId === req.user!.id,
+  );
+  if (idx === -1) {
+    res.status(404).json({ error: 'Notification not found.' });
+    return;
+  }
+  store.state.notifications.splice(idx, 1);
+  if (supabaseDbActive) {
+    void pgDeleteNotification(req.params.id, req.user!.id);
+  } else {
+    store.commit();
+  }
+  pushWsEvent(req.user!.id, 'unread:updated', countUnreadForUser(req.user!.id));
+  res.json({ ok: true, ...countUnreadForUser(req.user!.id) });
 });
 
 // ---------- Reports & Contact ----------

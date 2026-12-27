@@ -27,6 +27,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   const [contactOpen, setContactOpen] = useState(false);
   const [initialMessage, setInitialMessage] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
 
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Misleading description');
@@ -79,24 +80,31 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   };
 
   const handleSendMessage = async () => {
-    if (!product) return;
+    if (!product || sendingMsg) return;
     if (!user) {
       navigate(`/auth?next=${encodeURIComponent(`/products/${product.id}`)}`);
       return;
     }
+    const trimmed = initialMessage.trim();
+    if (!trimmed) {
+      setContactError('Please enter a short message before sending.');
+      return;
+    }
     setSendingMsg(true);
+    setContactError(null);
     try {
       const res = await apiRequest<{ conversation: { id: string } }>('/api/conversations', {
         method: 'POST',
         body: JSON.stringify({
           productId: product.id,
-          message: initialMessage.trim() || `Hi, I am interested in ${product.title}.`,
+          message: trimmed,
         }),
       });
       setContactOpen(false);
+      setContactError(null);
       navigate(`/dashboard?tab=messages&conv=${res.conversation.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start conversation.');
+      setContactError(err instanceof Error ? err.message : 'Could not start conversation. Please try again.');
     } finally {
       setSendingMsg(false);
     }
@@ -290,6 +298,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                       navigate(`/auth?next=${encodeURIComponent(`/products/${product.id}`)}`);
                       return;
                     }
+                    setContactError(null);
                     setContactOpen(true);
                   }}
                   className="flex-1 px-5 py-3 rounded-xl text-sm font-semibold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] inline-flex items-center justify-center gap-2 cursor-pointer"
@@ -390,7 +399,10 @@ export function ProductDetailPage({ productId }: { productId: string }) {
               <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">Message Seller</h3>
               <button
                 type="button"
-                onClick={() => setContactOpen(false)}
+                onClick={() => {
+                  setContactOpen(false);
+                  setContactError(null);
+                }}
                 className="p-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -399,23 +411,40 @@ export function ProductDetailPage({ productId }: { productId: string }) {
             <p className="text-xs text-slate-600 dark:text-slate-400">
               Starting conversation with {product.seller.fullName} regarding &ldquo;{product.title}&rdquo;.
             </p>
+            {product.status === 'sold' && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+                Heads up: this item is already marked as <strong>sold</strong>. You can still message the seller if you have a question.
+              </div>
+            )}
+            {contactError && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+                {contactError}
+              </div>
+            )}
             <textarea
               rows={4}
               value={initialMessage}
-              onChange={(e) => setInitialMessage(e.target.value)}
+              onChange={(e) => {
+                setInitialMessage(e.target.value);
+                if (contactError) setContactError(null);
+              }}
+              placeholder="Write your message to the seller..."
               className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 p-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
             />
             <div className="flex justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setContactOpen(false)}
+                onClick={() => {
+                  setContactOpen(false);
+                  setContactError(null);
+                }}
                 className="px-4 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={sendingMsg}
+                disabled={sendingMsg || !initialMessage.trim()}
                 onClick={handleSendMessage}
                 className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] disabled:opacity-50 cursor-pointer"
               >

@@ -1,18 +1,26 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Archive,
+  ArrowLeft,
   Ban,
   Bell,
+  BellRing,
+  Check,
   CheckCheck,
   Edit3,
+  Eye,
   Flag,
   Heart,
+  LayoutGrid,
   LogOut,
   MessageSquare,
   Package,
+  Search,
   Send,
   Settings,
   ShieldCheck,
+  ShoppingBag,
+  Tag,
   Trash2,
   Upload,
   User as UserIcon,
@@ -21,9 +29,72 @@ import { ProductCard } from '../components/ProductCard';
 import { apiRequest, formatCurrency, formatRelativeTime, uploadImageFile } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useRouter } from '../lib/router';
-import type { Conversation, Message, NotificationItem, Product, ProductStatus } from '../types';
+import type {
+  Conversation,
+  DashboardOverview,
+  Message,
+  NotificationItem,
+  Product,
+  ProductStatus,
+} from '../types';
 
-type DashTab = 'listings' | 'wishlist' | 'messages' | 'notifications' | 'profile' | 'settings';
+type DashTab =
+  | 'overview'
+  | 'messages'
+  | 'notifications'
+  | 'listings'
+  | 'sales'
+  | 'purchases'
+  | 'wishlist'
+  | 'profile'
+  | 'settings';
+
+const VALID_TABS: DashTab[] = [
+  'overview',
+  'messages',
+  'notifications',
+  'listings',
+  'sales',
+  'purchases',
+  'wishlist',
+  'profile',
+  'settings',
+];
+
+function UserAvatar({
+  src,
+  name,
+  size = 'md',
+}: {
+  src?: string;
+  name: string;
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const cls =
+    size === 'sm'
+      ? 'w-9 h-9 rounded-xl text-xs'
+      : size === 'lg'
+        ? 'w-16 h-16 rounded-2xl text-lg'
+        : 'w-10 h-10 rounded-xl text-sm';
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        referrerPolicy="no-referrer"
+        className={`${cls} object-cover border border-slate-300/70 dark:border-slate-700 shrink-0`}
+      />
+    );
+  }
+  const initial = (name || '?').trim().charAt(0).toUpperCase();
+  return (
+    <div
+      className={`${cls} bg-gradient-to-br from-slate-200 to-slate-300 dark:from-slate-800 dark:to-slate-900 border border-slate-300/70 dark:border-slate-700 flex items-center justify-center font-bold text-slate-700 dark:text-slate-200 shrink-0`}
+    >
+      {initial}
+    </div>
+  );
+}
 
 export function DashboardPage() {
   const {
@@ -32,25 +103,43 @@ export function DashboardPage() {
     unreadNotifications,
     unreadMessages,
     lastVerificationCode,
+    browserNotifPermission,
+    browserNotifEnabled,
+    requestBrowserNotifications,
+    toggleBrowserNotifications,
+    setActiveConversationId,
+    setUnreadCounts,
     clearVerificationCode,
     logout,
     refreshProfile,
-    adjustUnread,
     subscribeRealtime,
   } = useAuth();
   const { search, navigate } = useRouter();
   const params = new URLSearchParams(search);
-  const initialTab = (params.get('tab') as DashTab) || 'listings';
+  const rawTab = params.get('tab') as DashTab | null;
+  const initialTab: DashTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : 'overview';
   const initialConv = params.get('conv');
 
   const [tab, setTab] = useState<DashTab>(initialTab);
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+
   const [myListings, setMyListings] = useState<Product[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [wishlist, setWishlist] = useState<Product[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(initialConv);
+  const [mobileShowChat, setMobileShowChat] = useState(Boolean(initialConv));
+  const [convSearch, setConvSearch] = useState('');
+  const [convFilter, setConvFilter] = useState<'all' | 'unread'>('all');
+
   const [messages, setMessages] = useState<Message[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
   const [messageDraft, setMessageDraft] = useState('');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
 
   const [profileForm, setProfileForm] = useState({
     fullName: user?.fullName || '',
@@ -65,7 +154,6 @@ export function DashboardPage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Chat interaction states for crisp visual feedback & error handling
   const [sendingMsg, setSendingMsg] = useState(false);
   const [blockingUser, setBlockingUser] = useState(false);
   const [reportingUser, setReportingUser] = useState(false);
@@ -73,17 +161,37 @@ export function DashboardPage() {
   const [reportReason, setReportReason] = useState('Suspicious or abusive messaging');
   const [reportedUserIds, setReportedUserIds] = useState<string[]>([]);
   const [chatNotice, setChatNotice] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const conversationsRef = useRef<Conversation[]>([]);
-  conversationsRef.current = conversations;
 
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const activeConvIdRef = useRef<string | null>(activeConvId);
+  activeConvIdRef.current = activeConvId;
+  const tabRef = useRef<DashTab>(tab);
+  tabRef.current = tab;
+
+  // Sync URL query params into tab/conversation selection
   useEffect(() => {
-    const requested = params.get('tab') as DashTab | null;
-    if (requested) setTab(requested);
-    const conv = params.get('conv');
-    if (conv) setActiveConvId(conv);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const p = new URLSearchParams(search);
+    const requested = p.get('tab') as DashTab | null;
+    if (requested && VALID_TABS.includes(requested)) {
+      setTab(requested);
+    }
+    const conv = p.get('conv');
+    if (conv) {
+      setActiveConvId(conv);
+      setMobileShowChat(true);
+    }
   }, [search]);
+
+  // Report currently open chat to AuthContext so active thread suppresses duplicate toasts
+  useEffect(() => {
+    if (user && tab === 'messages' && activeConvId) {
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      setActiveConversationId(isMobile && !mobileShowChat ? null : activeConvId);
+    } else {
+      setActiveConversationId(null);
+    }
+    return () => setActiveConversationId(null);
+  }, [user, tab, activeConvId, mobileShowChat, setActiveConversationId]);
 
   useEffect(() => {
     if (!user) return;
@@ -98,45 +206,138 @@ export function DashboardPage() {
   }, [user]);
 
   useEffect(() => {
-    if (lastVerificationCode) {
-      setVerifyCodeInput(lastVerificationCode);
-    }
+    if (lastVerificationCode) setVerifyCodeInput(lastVerificationCode);
   }, [lastVerificationCode]);
 
-  // Real-time WebSocket updates (idempotent append)
+  const loadOverview = useCallback(async () => {
+    if (!user) return;
+    setOverviewLoading(true);
+    try {
+      const data = await apiRequest<DashboardOverview>('/api/dashboard/overview');
+      setOverview(data);
+      setUnreadCounts({
+        unreadMessages: data.stats.unreadMessages,
+        unreadNotifications: data.stats.unreadNotifications,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load dashboard overview.');
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, [user, setUnreadCounts]);
+
+  const loadConversations = useCallback(async () => {
+    if (!user) return;
+    setConversationsLoading(true);
+    setConversationsError(null);
+    try {
+      const r = await apiRequest<{ conversations: Conversation[] }>('/api/conversations');
+      setConversations(r.conversations);
+      setActiveConvId((prev) => {
+        if (prev && r.conversations.some((c) => c.id === prev)) return prev;
+        return r.conversations[0]?.id || null;
+      });
+    } catch (err) {
+      setConversationsError(err instanceof Error ? err.message : 'Could not load conversations.');
+    } finally {
+      setConversationsLoading(false);
+    }
+  }, [user]);
+
+  // Real-time updates for messages, new/updated conversations, read receipts & notifications
   useEffect(() => {
     if (!user) return;
     return subscribeRealtime({
       onMessage: (msg) => {
-        if (msg.conversationId === activeConvId) {
+        const currentTab = tabRef.current;
+        const currentConv = activeConvIdRef.current;
+
+        if (currentTab === 'messages' && msg.conversationId === currentConv) {
           setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-        }
-        setConversations((prev) =>
-          prev
-            .map((c) =>
-              c.id === msg.conversationId
-                ? {
-                    ...c,
-                    lastMessage: msg,
-                    lastMessageAt: msg.createdAt,
-                    unreadCount:
-                      msg.senderId !== user.id && msg.conversationId !== activeConvId
-                        ? c.unreadCount + 1
-                        : c.unreadCount,
-                  }
-                : c,
+          // Explicitly mark incoming message as read ONLY when actively viewing this conversation
+          if (msg.senderId !== user.id && !document.hidden) {
+            void apiRequest<{ unreadMessages: number; unreadNotifications: number }>(
+              `/api/conversations/${msg.conversationId}/read`,
+              { method: 'POST' },
             )
-            .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime()),
-        );
+              .then((res) => {
+                setUnreadCounts({
+                  unreadMessages: res.unreadMessages,
+                  unreadNotifications: res.unreadNotifications,
+                });
+                setConversations((prev) =>
+                  prev.map((c) => (c.id === msg.conversationId ? { ...c, unreadCount: 0 } : c)),
+                );
+              })
+              .catch(() => {});
+          }
+        }
+
+        // Refresh overview counters/previews silently when viewing overview/sales/purchases
+        if (currentTab === 'overview' || currentTab === 'sales' || currentTab === 'purchases') {
+          void loadOverview();
+        }
+      },
+      onConversationUpdated: (conv) => {
+        const isViewingConv =
+          tabRef.current === 'messages' &&
+          activeConvIdRef.current === conv.id &&
+          !document.hidden;
+        const nextConv = isViewingConv ? { ...conv, unreadCount: 0 } : conv;
+
+        setConversations((prev) => {
+          const exists = prev.some((c) => c.id === conv.id);
+          const merged = exists
+            ? prev.map((c) => (c.id === conv.id ? nextConv : c))
+            : [nextConv, ...prev];
+          return merged.sort(
+            (a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime(),
+          );
+        });
+
+        setOverview((prev) => {
+          if (!prev) return prev;
+          const exists = prev.recentConversations.some((c) => c.id === conv.id);
+          const updatedRecent = (
+            exists
+              ? prev.recentConversations.map((c) => (c.id === conv.id ? nextConv : c))
+              : [nextConv, ...prev.recentConversations]
+          )
+            .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime())
+            .slice(0, 6);
+          return { ...prev, recentConversations: updatedRecent };
+        });
+      },
+      onMessagesRead: (payload) => {
+        if (payload.conversationId === activeConvIdRef.current) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              payload.messageIds.includes(m.id) && !m.readBy.includes(payload.readerId)
+                ? { ...m, readBy: [...m.readBy, payload.readerId] }
+                : m,
+            ),
+          );
+        }
       },
       onNotification: (ntf) => {
         setNotifications((prev) => (prev.some((n) => n.id === ntf.id) ? prev : [ntf, ...prev]));
+        setOverview((prev) => {
+          if (!prev) return prev;
+          const list = prev.recentNotifications.some((n) => n.id === ntf.id)
+            ? prev.recentNotifications
+            : [ntf, ...prev.recentNotifications].slice(0, 8);
+          return { ...prev, recentNotifications: list };
+        });
       },
     });
-  }, [user, activeConvId, subscribeRealtime]);
+  }, [user, loadOverview, setUnreadCounts, subscribeRealtime]);
 
+  // Tab data loaders
   useEffect(() => {
     if (!user) return;
+    if (tab === 'overview' || tab === 'sales' || tab === 'purchases') {
+      void loadOverview();
+    }
     if (tab === 'listings') {
       void apiRequest<{ products: Product[] }>('/api/my/products')
         .then((r) => setMyListings(r.products))
@@ -146,38 +347,49 @@ export function DashboardPage() {
         .then((r) => setWishlist(r.products))
         .catch((err) => setErrorMsg(err instanceof Error ? err.message : 'Could not load wishlist.'));
     } else if (tab === 'messages') {
-      void apiRequest<{ conversations: Conversation[] }>('/api/conversations')
-        .then((r) => {
-          setConversations(r.conversations);
-          setActiveConvId((prev) => prev || r.conversations[0]?.id || null);
-        })
-        .catch((err) =>
-          setChatNotice({
-            tone: 'error',
-            text: err instanceof Error ? err.message : 'Could not load conversations.',
-          }),
-        );
+      void loadConversations();
     } else if (tab === 'notifications') {
-      void apiRequest<{ notifications: NotificationItem[] }>('/api/notifications')
-        .then((r) => setNotifications(r.notifications))
+      void apiRequest<{
+        notifications: NotificationItem[];
+        unreadNotifications: number;
+        unreadMessages: number;
+      }>('/api/notifications')
+        .then((r) => {
+          setNotifications(r.notifications);
+          setUnreadCounts({
+            unreadNotifications: r.unreadNotifications,
+            unreadMessages: r.unreadMessages,
+          });
+        })
         .catch((err) =>
           setErrorMsg(err instanceof Error ? err.message : 'Could not load notifications.'),
         );
     }
-  }, [tab, user]);
+  }, [tab, user, loadOverview, loadConversations, setUnreadCounts]);
 
+  // Fetch messages for the actively selected conversation (marks them read explicitly)
   useEffect(() => {
     if (!user || !activeConvId || tab !== 'messages') return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (isMobile && !mobileShowChat) return;
+
     setReportPanelOpen(false);
     setChatNotice(null);
+    setMessagesLoading(true);
     let cancelled = false;
-    void apiRequest<{ messages: Message[] }>(`/api/conversations/${activeConvId}/messages`)
+
+    void apiRequest<{
+      messages: Message[];
+      unreadMessages: number;
+      unreadNotifications: number;
+    }>(`/api/conversations/${activeConvId}/messages`)
       .then((r) => {
         if (cancelled) return;
         setMessages(r.messages);
-        const cleared =
-          conversationsRef.current.find((c) => c.id === activeConvId)?.unreadCount || 0;
-        if (cleared > 0) adjustUnread({ messages: -cleared });
+        setUnreadCounts({
+          unreadMessages: r.unreadMessages,
+          unreadNotifications: r.unreadNotifications,
+        });
         setConversations((prev) =>
           prev.map((c) => (c.id === activeConvId ? { ...c, unreadCount: 0 } : c)),
         );
@@ -188,24 +400,53 @@ export function DashboardPage() {
           tone: 'error',
           text: err instanceof Error ? err.message : 'Could not load messages.',
         });
+      })
+      .finally(() => {
+        if (!cancelled) setMessagesLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConvId, tab, user]);
+  }, [activeConvId, tab, mobileShowChat, user, setUnreadCounts]);
 
   useEffect(() => {
     if (tab !== 'messages' || !messagesEndRef.current) return;
     messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, tab, activeConvId]);
 
+  const filteredConversations = useMemo(() => {
+    const q = convSearch.trim().toLowerCase();
+    return conversations.filter((conv) => {
+      if (convFilter === 'unread' && conv.unreadCount <= 0) return false;
+      if (!q) return true;
+      return (
+        conv.otherUser.fullName.toLowerCase().includes(q) ||
+        (conv.product?.title || '').toLowerCase().includes(q) ||
+        (conv.lastMessage?.body || '').toLowerCase().includes(q)
+      );
+    });
+  }, [conversations, convFilter, convSearch]);
+
+  const filteredNotifications = useMemo(() => {
+    return notifications.filter((n) => (notifFilter === 'unread' ? !n.read : true));
+  }, [notifications, notifFilter]);
+
+  const openConversationDirect = (convId: string) => {
+    setActiveConvId(convId);
+    setMobileShowChat(true);
+    setTab('messages');
+    setStatusMsg(null);
+    setErrorMsg(null);
+    navigate(`/dashboard?tab=messages&conv=${convId}`, { replace: true });
+  };
+
   if (authLoading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-6">
         <div className="h-8 w-56 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 animate-pulse" />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-3 h-64 rounded-2xl glass-surface animate-pulse" />
+          <div className="lg:col-span-3 h-72 rounded-2xl glass-surface animate-pulse" />
           <div className="lg:col-span-9 h-80 rounded-2xl glass-surface animate-pulse" />
         </div>
       </div>
@@ -215,10 +456,12 @@ export function DashboardPage() {
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
-        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">Your Student Dashboard</h1>
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
+          Your Student Dashboard
+        </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Sign in to manage listings, check live messages, view saved items, and update your campus
-          profile.
+          Sign in to manage listings, receive real-time buyer alerts, chat live, and track your
+          campus activity.
         </p>
         <button
           type="button"
@@ -232,10 +475,13 @@ export function DashboardPage() {
   }
 
   const handleDeleteListing = async (id: string) => {
+    setErrorMsg(null);
     try {
       await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
       setMyListings((prev) => prev.filter((p) => p.id !== id));
+      setConfirmDeleteId(null);
       setStatusMsg('Listing deleted.');
+      void loadOverview();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Delete failed.');
     }
@@ -250,6 +496,7 @@ export function DashboardPage() {
       });
       setMyListings((prev) => prev.map((p) => (p.id === product.id ? res.product : p)));
       setStatusMsg(`Listing marked as ${nextStatus}.`);
+      void loadOverview();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not update status.');
     }
@@ -274,8 +521,8 @@ export function DashboardPage() {
 
   const handleSendMessage = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeConvId || !messageDraft.trim() || sendingMsg) return;
-    setErrorMsg(null);
+    const draft = messageDraft.trim();
+    if (!activeConvId || !draft || sendingMsg) return;
     setChatNotice(null);
     setSendingMsg(true);
     try {
@@ -283,7 +530,7 @@ export function DashboardPage() {
         `/api/conversations/${activeConvId}/messages`,
         {
           method: 'POST',
-          body: JSON.stringify({ body: messageDraft.trim() }),
+          body: JSON.stringify({ body: draft }),
         },
       );
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
@@ -298,9 +545,11 @@ export function DashboardPage() {
       );
       setMessageDraft('');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Message could not be sent.';
-      setChatNotice({ tone: 'error', text: msg });
-      setErrorMsg(msg);
+      // Preserve draft so the user never loses unsent text when offline/erroring
+      setChatNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Message failed to send. Please try again.',
+      });
     } finally {
       setSendingMsg(false);
     }
@@ -310,7 +559,6 @@ export function DashboardPage() {
     if (blockingUser) return;
     setBlockingUser(true);
     setChatNotice(null);
-    setErrorMsg(null);
     try {
       const res = await apiRequest<{ blocked: boolean }>(`/api/users/${targetUserId}/block`, {
         method: 'POST',
@@ -322,11 +570,11 @@ export function DashboardPage() {
           ? 'User blocked. Messages are paused until you unblock them.'
           : 'User unblocked. You can message each other again.',
       });
-      setStatusMsg(res.blocked ? 'User blocked from messaging you.' : 'User unblocked.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not update block list.';
-      setChatNotice({ tone: 'error', text: msg });
-      setErrorMsg(msg);
+      setChatNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Could not update block list.',
+      });
     } finally {
       setBlockingUser(false);
     }
@@ -336,7 +584,6 @@ export function DashboardPage() {
     if (reportingUser) return;
     setReportingUser(true);
     setChatNotice(null);
-    setErrorMsg(null);
     try {
       await apiRequest('/api/reports', {
         method: 'POST',
@@ -349,11 +596,11 @@ export function DashboardPage() {
       setReportedUserIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
       setReportPanelOpen(false);
       setChatNotice({ tone: 'ok', text: 'Report submitted to moderation. Thank you.' });
-      setStatusMsg('User reported to moderation.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not submit report.';
-      setChatNotice({ tone: 'error', text: msg });
-      setErrorMsg(msg);
+      setChatNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Could not submit report.',
+      });
     } finally {
       setReportingUser(false);
     }
@@ -409,28 +656,157 @@ export function DashboardPage() {
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
-  const isActiveOtherBlocked = activeConv ? user.blockedUserIds.includes(activeConv.otherUser.id) : false;
-  const isActiveOtherReported = activeConv ? reportedUserIds.includes(activeConv.otherUser.id) : false;
+  const isActiveOtherBlocked = activeConv
+    ? user.blockedUserIds.includes(activeConv.otherUser.id)
+    : false;
+  const isActiveOtherReported = activeConv
+    ? reportedUserIds.includes(activeConv.otherUser.id)
+    : false;
 
-  const navItems: Array<{ id: DashTab; label: string; icon: typeof Package; count?: number }> = [
+  const navItems: Array<{
+    id: DashTab;
+    label: string;
+    icon: typeof Package;
+    count?: number;
+    badgeTone?: 'lime' | 'rose';
+  }> = [
+    { id: 'overview', label: 'Overview', icon: LayoutGrid },
+    {
+      id: 'messages',
+      label: unreadMessages > 0 ? `Messages (${unreadMessages})` : 'Messages',
+      icon: MessageSquare,
+      count: unreadMessages,
+      badgeTone: 'lime',
+    },
+    {
+      id: 'notifications',
+      label: 'Notifications',
+      icon: Bell,
+      count: unreadNotifications,
+      badgeTone: 'rose',
+    },
     { id: 'listings', label: 'My Listings', icon: Package },
+    { id: 'sales', label: 'My Sales', icon: Tag },
+    { id: 'purchases', label: 'My Purchases', icon: ShoppingBag },
     { id: 'wishlist', label: 'Wishlist', icon: Heart },
-    { id: 'messages', label: 'Messages', icon: MessageSquare, count: unreadMessages },
-    { id: 'notifications', label: 'Notifications', icon: Bell, count: unreadNotifications },
     { id: 'profile', label: 'My Profile', icon: UserIcon },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-        <div>
-          <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">{user.fullName}</h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            {user.college} · {user.emailVerified ? 'Verified email' : 'Unverified email'}
-          </p>
+  const renderConversationRow = (conv: Conversation, compact = false) => {
+    const blocked = user.blockedUserIds.includes(conv.otherUser.id);
+    const isSelected = tab === 'messages' && activeConvId === conv.id;
+    const isUnread = conv.unreadCount > 0;
+
+    return (
+      <button
+        key={conv.id}
+        type="button"
+        aria-pressed={isSelected}
+        onClick={() => openConversationDirect(conv.id)}
+        className={`w-full text-left p-3 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer ${
+          isSelected
+            ? 'bg-lime-100/80 dark:bg-slate-800/90 border-lime-500/60 dark:border-[#B8FF2C]/55 text-slate-900 dark:text-white'
+            : isUnread
+              ? 'bg-lime-50/80 dark:bg-[#131f33] border-[#B8FF2C]/45 text-slate-900 dark:text-white hover:bg-lime-100/70 dark:hover:bg-[#192842]'
+              : 'border-transparent hover:bg-slate-200/60 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300'
+        }`}
+      >
+        <div className="relative shrink-0">
+          <UserAvatar src={conv.otherUser.avatarUrl} name={conv.otherUser.fullName} size="sm" />
+          {isUnread && (
+            <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#B8FF2C] border-2 border-white dark:border-[#0E1525]" />
+          )}
         </div>
-        <div className="flex items-center gap-3">
+
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-sm truncate ${isUnread ? 'font-bold' : 'font-semibold'}`}>
+              {conv.otherUser.fullName}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+              {formatRelativeTime(conv.lastMessageAt)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 min-w-0">
+            {conv.product?.image && !compact && (
+              <img
+                src={conv.product.image}
+                alt=""
+                className="w-4 h-4 rounded object-cover shrink-0 border border-slate-300/60 dark:border-slate-700"
+              />
+            )}
+            <p className="text-[11px] font-medium text-lime-700 dark:text-[#B8FF2C] truncate">
+              {conv.product?.title || 'Listing'}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <p
+              className={`text-xs truncate ${
+                isUnread
+                  ? 'text-slate-900 dark:text-slate-100 font-medium'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {conv.lastMessage
+                ? conv.lastMessage.senderId === user.id
+                  ? `You: ${conv.lastMessage.body}`
+                  : conv.lastMessage.body
+                : 'No messages yet'}
+            </p>
+            <div className="flex items-center gap-1 shrink-0">
+              {blocked && (
+                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
+                  Blocked
+                </span>
+              )}
+              {isUnread && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#B8FF2C] text-[#090D16] font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {conv.unreadCount}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {compact && conv.product?.image && (
+          <img
+            src={conv.product.image}
+            alt={conv.product.title}
+            className="w-11 h-11 rounded-lg object-cover border border-slate-300/70 dark:border-slate-700 shrink-0"
+          />
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 overflow-x-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 sm:mb-8">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <UserAvatar src={user.avatarUrl} name={user.fullName} size="md" />
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white truncate">
+              {user.fullName}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 truncate">
+              {user.college} · {user.emailVerified ? 'Verified email' : 'Unverified email'}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {browserNotifPermission === 'default' && (
+            <button
+              type="button"
+              onClick={() => void requestBrowserNotifications()}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-[#B8FF2C] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <BellRing className="w-3.5 h-3.5 text-lime-700 dark:text-[#B8FF2C]" />
+              <span>Enable Message Alerts</span>
+            </button>
+          )}
           {user.role === 'admin' && (
             <button
               type="button"
@@ -451,43 +827,56 @@ export function DashboardPage() {
       </div>
 
       {statusMsg && (
-        <div className="mb-6 rounded-xl border border-[#B8FF2C]/35 bg-[#B8FF2C]/10 px-4 py-3 text-sm text-slate-900 dark:text-[#E5FFB0]">
+        <div className="mb-5 rounded-xl border border-[#B8FF2C]/35 bg-[#B8FF2C]/10 px-4 py-3 text-sm text-slate-900 dark:text-[#E5FFB0]">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="mb-6 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+        <div className="mb-5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
           {errorMsg}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
-        {/* Sidebar Navigation (horizontal scroll on mobile) */}
-        <aside className="lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
+        {/* Sidebar Navigation (scrollable pills on mobile, sticky rail on desktop) */}
+        <aside className="lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0 lg:sticky lg:top-20 lg:self-start">
           {navItems.map((item) => {
             const Icon = item.icon;
+            const active = tab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                aria-pressed={tab === item.id}
+                aria-pressed={active}
                 onClick={() => {
                   setTab(item.id);
                   setStatusMsg(null);
                   setErrorMsg(null);
+                  if (item.id === 'messages') setMobileShowChat(false);
+                  navigate(`/dashboard?tab=${item.id}`, { replace: true });
                 }}
-                className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 lg:px-4 py-2.5 lg:py-3 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
-                  tab === item.id
+                className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 lg:px-4 py-2.5 lg:py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
+                  active
                     ? 'bg-accent font-semibold'
                     : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2">
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-4 h-4 shrink-0" />
                   <span>{item.label}</span>
                 </span>
                 {item.count ? (
-                  <span className="font-mono text-xs tabular-nums">{item.count}</span>
+                  <span
+                    className={`min-w-[20px] h-5 px-1.5 rounded-full font-mono text-[11px] font-bold flex items-center justify-center tabular-nums ${
+                      active
+                        ? 'bg-[#090D16] text-[#B8FF2C]'
+                        : item.badgeTone === 'rose'
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-[#B8FF2C] text-[#090D16]'
+                    }`}
+                  >
+                    {item.count > 99 ? '99+' : item.count}
+                  </span>
                 ) : null}
               </button>
             );
@@ -498,264 +887,375 @@ export function DashboardPage() {
               await logout();
               navigate('/');
             }}
-            className="shrink-0 lg:w-full flex items-center gap-2 px-3.5 lg:px-4 py-2.5 lg:py-3 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 cursor-pointer lg:mt-4"
+            className="shrink-0 lg:w-full flex items-center gap-2 px-3.5 lg:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 cursor-pointer lg:mt-4"
           >
             <LogOut className="w-4 h-4" /> Sign Out
           </button>
         </aside>
 
         {/* Active Section */}
-        <section className="lg:col-span-9">
-          {tab === 'listings' && (
-            <div className="space-y-4">
-              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">My Listings</h2>
-              {myListings.length === 0 ? (
-                <div className="rounded-2xl glass-surface p-10 text-center space-y-4">
-                  <p className="text-sm text-slate-600 dark:text-slate-400">You haven&apos;t published any items yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/sell')}
-                    className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-xs font-semibold cursor-pointer"
-                  >
-                    Create Your First Listing
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {myListings.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl glass-surface p-4 flex flex-col sm:flex-row gap-4 sm:items-center justify-between"
+        <section className="lg:col-span-9 min-w-0">
+          {tab === 'overview' && (
+            <div className="space-y-6">
+              {/* KPI Stat Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                {[
+                  {
+                    label: 'Active Listings',
+                    value: overview?.stats.activeListings ?? 0,
+                    icon: Package,
+                    action: () => setTab('listings'),
+                  },
+                  {
+                    label: 'Sold Products',
+                    value: overview?.stats.soldListings ?? 0,
+                    icon: Tag,
+                    action: () => setTab('sales'),
+                  },
+                  {
+                    label: 'Unread Messages',
+                    value: unreadMessages,
+                    icon: MessageSquare,
+                    highlight: unreadMessages > 0,
+                    action: () => setTab('messages'),
+                  },
+                  {
+                    label: 'Listing Views',
+                    value: overview?.stats.totalViews ?? 0,
+                    icon: Eye,
+                    action: () => setTab('listings'),
+                  },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.label}
+                      type="button"
+                      onClick={card.action}
+                      className={`text-left rounded-2xl p-4 sm:p-5 border transition-all cursor-pointer ${
+                        card.highlight
+                          ? 'bg-lime-50 dark:bg-[#142230] border-lime-500/60 dark:border-[#B8FF2C]/55 shadow-lg shadow-[#B8FF2C]/10'
+                          : 'glass-surface hover:border-slate-400/70 dark:hover:border-slate-600/80'
+                      }`}
                     >
-                      <div
-                        className="flex items-center gap-4 min-w-0 cursor-pointer"
-                        onClick={() => navigate(`/products/${item.id}`)}
-                      >
-                        <img
-                          src={item.images[0]}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="w-20 aspect-[4/3] rounded-lg object-cover shrink-0 bg-slate-100 dark:bg-slate-900"
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                          {card.label}
+                        </span>
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            card.highlight
+                              ? 'text-lime-700 dark:text-[#B8FF2C]'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
                         />
-                        <div className="min-w-0">
-                          <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
-                            {formatCurrency(item.price, item.currency)} · {item.condition} ·{' '}
-                            <span
-                              className={`capitalize font-medium ${
-                                item.status === 'active'
-                                  ? 'text-accent'
-                                  : item.status === 'pending'
-                                    ? 'text-amber-300'
-                                    : item.status === 'rejected'
-                                      ? 'text-rose-700 dark:text-rose-300'
-                                      : 'text-slate-600 dark:text-slate-400'
-                              }`}
-                            >
-                              {item.status}
-                            </span>{' '}
-                            · {item.views} views
-                          </p>
-                          {item.status === 'rejected' && item.rejectionReason && (
-                            <p className="text-xs text-rose-700 dark:text-rose-300 mt-1">
-                              Moderation note: {item.rejectionReason}
-                            </p>
-                          )}
-                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {item.status !== 'pending' && item.status !== 'rejected' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleSetListingStatus(item, item.status === 'sold' ? 'active' : 'sold')
-                            }
-                            className="px-3 py-2 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                          >
-                            {item.status === 'sold' ? 'Relist' : 'Mark Sold'}
-                          </button>
-                        )}
-                        {item.status === 'active' && (
-                          <button
-                            type="button"
-                            onClick={() => handleSetListingStatus(item, 'archived')}
-                            title="Archive listing"
-                            className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                          >
-                            <Archive className="w-4 h-4" />
-                          </button>
-                        )}
-                        {item.status === 'archived' && (
-                          <button
-                            type="button"
-                            onClick={() => handleSetListingStatus(item, 'active')}
-                            className="px-3 py-2 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                          >
-                            Restore
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/sell?edit=${item.id}`)}
-                          aria-label="Edit listing"
-                          className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteListing(item.id)}
-                          aria-label="Delete listing"
-                          className="p-2 rounded-lg border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                      <p
+                        className={`font-mono text-2xl sm:text-3xl font-bold tabular-nums ${
+                          card.highlight
+                            ? 'text-lime-800 dark:text-[#B8FF2C]'
+                            : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {overviewLoading && !overview ? '—' : card.value}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
 
-          {tab === 'wishlist' && (
-            <div className="space-y-4">
-              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Saved Wishlist</h2>
-              {wishlist.length === 0 ? (
-                <div className="rounded-2xl glass-surface p-10 text-center space-y-4">
-                  <p className="text-sm text-slate-600 dark:text-slate-400">Your wishlist is empty.</p>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/explore')}
-                    className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-xs font-semibold cursor-pointer"
-                  >
-                    Browse Marketplace
-                  </button>
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+                {/* Recent Messages Preview */}
+                <div className="xl:col-span-7 rounded-2xl glass-surface p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                        Recent Messages
+                      </h2>
+                      {unreadMessages > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#B8FF2C] text-[#090D16] font-mono text-[11px] font-bold">
+                          {unreadMessages} unread
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('messages')}
+                      className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] hover:underline cursor-pointer"
+                    >
+                      Open Inbox
+                    </button>
+                  </div>
+
+                  {overviewLoading && !overview ? (
+                    <div className="space-y-2.5">
+                      {[0, 1, 2].map((i) => (
+                        <div key={i} className="h-16 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+                      ))}
+                    </div>
+                  ) : !overview || overview.recentConversations.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-2">
+                      <MessageSquare className="w-6 h-6 text-slate-400 mx-auto" />
+                      <p className="text-sm text-slate-600 dark:text-slate-400">
+                        No conversations yet. Messages from buyers and sellers will appear here
+                        instantly.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {overview.recentConversations.map((conv) => renderConversationRow(conv, true))}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {wishlist.map((p) => (
-                    <ProductCard
-                      key={p.id}
-                      product={p}
-                      onWishlistChange={(id, isFav) => {
-                        if (!isFav) setWishlist((prev) => prev.filter((item) => item.id !== id));
-                      }}
-                    />
-                  ))}
+
+                {/* Recent Activity / Notifications */}
+                <div className="xl:col-span-5 rounded-2xl glass-surface p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                      Recent Activity
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setTab('notifications')}
+                      className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] hover:underline cursor-pointer"
+                    >
+                      View All
+                    </button>
+                  </div>
+
+                  {!overview || overview.recentNotifications.length === 0 ? (
+                    <p className="text-sm text-slate-500 py-8 text-center">No recent activity yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {overview.recentNotifications.slice(0, 6).map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={async () => {
+                            if (!n.read) {
+                              await apiRequest<{ unreadNotifications: number; unreadMessages: number }>(
+                                `/api/notifications/${n.id}/read`,
+                                { method: 'PATCH' },
+                              )
+                                .then((r) =>
+                                  setUnreadCounts({
+                                    unreadNotifications: r.unreadNotifications,
+                                    unreadMessages: r.unreadMessages,
+                                  }),
+                                )
+                                .catch(() => {});
+                            }
+                            if (n.linkPath) navigate(n.linkPath);
+                          }}
+                          className={`w-full text-left p-3 rounded-xl border cursor-pointer ${
+                            n.read
+                              ? 'border-transparent hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
+                              : 'bg-lime-50/70 dark:bg-[#142138] border-[#B8FF2C]/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {n.title}
+                            </p>
+                            <span className="text-[10px] text-slate-500 shrink-0 tabular-nums">
+                              {formatRelativeTime(n.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                            {n.body}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           )}
 
           {tab === 'messages' && (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[480px]">
-              <div className="md:col-span-4 rounded-2xl glass-surface p-3 space-y-1.5 overflow-y-auto max-h-[540px]">
-                <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 px-2 py-1">Conversations</p>
-                {conversations.length === 0 ? (
-                  <p className="text-xs text-slate-500 px-2 py-6 text-center">
-                    No conversations yet. Click Contact Seller on any product to start chatting.
-                  </p>
-                ) : (
-                  conversations.map((conv) => {
-                    const blocked = user.blockedUserIds.includes(conv.otherUser.id);
-                    const isSelected = activeConvId === conv.id;
-                    return (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[520px]">
+              {/* Left Panel: Conversation List */}
+              <div
+                className={`md:col-span-5 rounded-2xl glass-surface p-3 flex flex-col max-h-[640px] ${
+                  mobileShowChat ? 'hidden md:flex' : 'flex'
+                }`}
+              >
+                <div className="space-y-2.5 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                      Inbox {unreadMessages > 0 && `(${unreadMessages})`}
+                    </h2>
+                    <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-[#0C1220] p-0.5 rounded-lg">
                       <button
-                        key={conv.id}
                         type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => setActiveConvId(conv.id)}
-                        className={`w-full text-left p-3 rounded-xl border cursor-pointer ${
-                          isSelected
-                            ? 'bg-lime-100/80 dark:bg-slate-800 border-lime-500/50 dark:border-[#B8FF2C]/45 text-slate-900 dark:text-white'
-                            : 'border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+                        aria-pressed={convFilter === 'all'}
+                        onClick={() => setConvFilter('all')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          convFilter === 'all'
+                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold truncate">
-                            {conv.otherUser.fullName}
-                          </span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {blocked && (
-                              <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
-                                Blocked
-                              </span>
-                            )}
-                            {conv.unreadCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#B8FF2C]/25 font-mono text-[10px] font-bold text-slate-900 dark:text-[#B8FF2C]">
-                                {conv.unreadCount}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 truncate mt-0.5">
-                          {conv.product?.title || 'Listing'}
-                        </p>
+                        All
                       </button>
-                    );
-                  })
-                )}
+                      <button
+                        type="button"
+                        aria-pressed={convFilter === 'unread'}
+                        onClick={() => setConvFilter('unread')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          convFilter === 'unread'
+                            ? 'bg-[#B8FF2C] text-[#090D16]'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Unread
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={convSearch}
+                      onChange={(e) => setConvSearch(e.target.value)}
+                      placeholder="Search by user or product..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto pt-2 space-y-1.5 min-h-[260px]">
+                  {conversationsError && (
+                    <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+                      {conversationsError}
+                    </div>
+                  )}
+                  {conversationsLoading && conversations.length === 0 ? (
+                    <div className="space-y-2 p-1">
+                      {[0, 1, 2].map((i) => (
+                        <div key={i} className="h-16 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+                      ))}
+                    </div>
+                  ) : filteredConversations.length === 0 ? (
+                    <p className="text-xs text-slate-500 px-3 py-10 text-center">
+                      {convFilter === 'unread'
+                        ? 'You are all caught up — no unread messages.'
+                        : convSearch
+                          ? 'No conversations match your search.'
+                          : 'No conversations yet. Click Contact Seller on any product to start chatting.'}
+                    </p>
+                  ) : (
+                    filteredConversations.map((conv) => renderConversationRow(conv, false))
+                  )}
+                </div>
               </div>
 
-              <div className="md:col-span-8 rounded-2xl glass-surface flex flex-col max-h-[580px] overflow-hidden">
+              {/* Right Panel: Active Conversation */}
+              <div
+                className={`md:col-span-7 rounded-2xl glass-surface flex flex-col max-h-[640px] min-h-[480px] overflow-hidden ${
+                  mobileShowChat ? 'flex' : 'hidden md:flex'
+                }`}
+              >
                 {activeConv ? (
                   <>
-                    <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                            {activeConv.otherUser.fullName}
-                          </p>
-                          {isActiveOtherBlocked && (
-                            <span className="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                              Blocked
-                            </span>
-                          )}
+                    <div className="p-3.5 sm:p-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setMobileShowChat(false)}
+                            aria-label="Back to conversations"
+                            className="md:hidden p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                          >
+                            <ArrowLeft className="w-4 h-4" />
+                          </button>
+                          <UserAvatar
+                            src={activeConv.otherUser.avatarUrl}
+                            name={activeConv.otherUser.fullName}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                {activeConv.otherUser.fullName}
+                              </p>
+                              {isActiveOtherBlocked && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-semibold text-rose-700 dark:text-rose-300 shrink-0">
+                                  Blocked
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {activeConv.otherUser.college || 'Campus Member'}
+                            </p>
+                          </div>
                         </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
-                          {activeConv.product?.title}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={blockingUser}
-                          aria-pressed={isActiveOtherBlocked}
-                          onClick={() => handleBlockUser(activeConv.otherUser.id)}
-                          title={isActiveOtherBlocked ? 'Unblock user' : 'Block user'}
-                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
-                            isActiveOtherBlocked
-                              ? 'bg-rose-500/20 border-rose-500/70 text-rose-800 dark:text-rose-200 shadow-md shadow-rose-500/20'
-                              : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-rose-500/15 hover:border-rose-500/50 hover:text-rose-700 dark:hover:text-rose-200'
-                          }`}
-                        >
-                          <Ban className="w-3.5 h-3.5" />
-                          <span>
-                            {blockingUser
-                              ? 'Updating...'
-                              : isActiveOtherBlocked
-                                ? 'Unblock'
-                                : 'Block'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={reportPanelOpen || isActiveOtherReported}
-                          onClick={() => setReportPanelOpen((v) => !v)}
-                          title="Report user"
-                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                            isActiveOtherReported
-                              ? 'bg-amber-500/20 border-amber-500/70 text-amber-800 dark:text-amber-200 shadow-md shadow-amber-500/20'
-                              : reportPanelOpen
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={blockingUser}
+                            aria-pressed={isActiveOtherBlocked}
+                            onClick={() => handleBlockUser(activeConv.otherUser.id)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
+                              isActiveOtherBlocked
                                 ? 'bg-rose-500/20 border-rose-500/70 text-rose-800 dark:text-rose-200'
-                                : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-amber-500/15 hover:border-amber-500/50 hover:text-amber-800 dark:hover:text-amber-200'
-                          }`}
-                        >
-                          <Flag className="w-3.5 h-3.5" />
-                          <span>{isActiveOtherReported ? 'Reported' : 'Report'}</span>
-                        </button>
+                                : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-rose-500/15 hover:border-rose-500/50'
+                            }`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">
+                              {blockingUser ? '...' : isActiveOtherBlocked ? 'Unblock' : 'Block'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={reportPanelOpen || isActiveOtherReported}
+                            onClick={() => setReportPanelOpen((v) => !v)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                              isActiveOtherReported
+                                ? 'bg-amber-500/20 border-amber-500/70 text-amber-800 dark:text-amber-200'
+                                : reportPanelOpen
+                                  ? 'bg-rose-500/20 border-rose-500/70 text-rose-800 dark:text-rose-200'
+                                  : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-amber-500/15 hover:border-amber-500/50'
+                            }`}
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">
+                              {isActiveOtherReported ? 'Reported' : 'Report'}
+                            </span>
+                          </button>
+                        </div>
                       </div>
+
+                      {/* Associated Product Strip */}
+                      {activeConv.product && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/products/${activeConv.product!.id}`)}
+                          className="w-full flex items-center gap-3 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 hover:border-[#B8FF2C]/50 p-2 text-left cursor-pointer"
+                        >
+                          {activeConv.product.image && (
+                            <img
+                              src={activeConv.product.image}
+                              alt={activeConv.product.title}
+                              className="w-11 h-11 rounded-lg object-cover shrink-0 bg-slate-200 dark:bg-slate-900"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {activeConv.product.title}
+                            </p>
+                            <p className="font-mono text-xs font-bold text-lime-700 dark:text-[#B8FF2C] tabular-nums">
+                              {formatCurrency(activeConv.product.price)}
+                              <span className="ml-2 font-sans font-normal text-[11px] capitalize text-slate-500">
+                                · {activeConv.product.status}
+                              </span>
+                            </p>
+                          </div>
+                        </button>
+                      )}
                     </div>
 
                     {reportPanelOpen && (
@@ -765,9 +1265,13 @@ export function DashboardPage() {
                           onChange={(e) => setReportReason(e.target.value)}
                           className="flex-1 rounded-lg bg-white dark:bg-[#0C1220] border border-amber-500/40 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
                         >
-                          <option value="Suspicious or abusive messaging">Suspicious or abusive messaging</option>
+                          <option value="Suspicious or abusive messaging">
+                            Suspicious or abusive messaging
+                          </option>
                           <option value="Scam or payment fraud">Scam or payment fraud</option>
-                          <option value="Fake or misleading listing">Fake or misleading listing</option>
+                          <option value="Fake or misleading listing">
+                            Fake or misleading listing
+                          </option>
                           <option value="Spam or harassment">Spam or harassment</option>
                         </select>
                         <div className="flex items-center gap-2 shrink-0">
@@ -804,31 +1308,52 @@ export function DashboardPage() {
                       </div>
                     )}
 
-                    <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[260px]">
-                      {messages.length === 0 ? (
-                        <p className="text-xs text-slate-500 text-center py-10">
-                          No messages yet. Say hello to start coordinating your campus meetup.
+                    <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[240px]">
+                      {messagesLoading ? (
+                        <div className="space-y-3">
+                          {[0, 1, 2].map((i) => (
+                            <div
+                              key={i}
+                              className={`h-12 w-2/3 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse ${
+                                i % 2 === 1 ? 'ml-auto' : ''
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      ) : messages.length === 0 ? (
+                        <p className="text-xs text-slate-500 text-center py-12">
+                          No messages yet. Say hello to coordinate your campus meetup.
                         </p>
                       ) : (
                         messages.map((m) => {
                           const mine = m.senderId === user.id;
+                          const seenByOther =
+                            mine && m.readBy.some((id) => id !== user.id);
                           return (
                             <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                               <div
-                                className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
+                                className={`max-w-[82%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
                                   mine
                                     ? 'bg-[#B8FF2C] text-[#090D16]'
                                     : 'bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                                 }`}
                               >
                                 <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                                <p
-                                  className={`text-[10px] mt-1 ${
-                                    mine ? 'text-[#090D16]/70' : 'text-slate-600 dark:text-slate-400'
+                                <div
+                                  className={`flex items-center gap-1 mt-1 text-[10px] ${
+                                    mine
+                                      ? 'justify-end text-[#090D16]/70'
+                                      : 'text-slate-600 dark:text-slate-400'
                                   }`}
                                 >
-                                  {formatRelativeTime(m.createdAt)}
-                                </p>
+                                  <span>{formatRelativeTime(m.createdAt)}</span>
+                                  {mine &&
+                                    (seenByOther ? (
+                                      <CheckCheck className="w-3.5 h-3.5 text-[#090D16]" aria-label="Read" />
+                                    ) : (
+                                      <Check className="w-3 h-3 opacity-70" aria-label="Sent" />
+                                    ))}
+                                </div>
                               </div>
                             </div>
                           );
@@ -860,15 +1385,16 @@ export function DashboardPage() {
                           type="text"
                           value={messageDraft}
                           disabled={sendingMsg}
+                          maxLength={1500}
                           onChange={(e) => setMessageDraft(e.target.value)}
                           placeholder="Write a message..."
-                          className="flex-1 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none disabled:opacity-60"
+                          className="flex-1 min-w-0 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none disabled:opacity-60"
                         />
                         <button
                           type="submit"
                           disabled={sendingMsg || !messageDraft.trim()}
                           aria-label="Send message"
-                          className="px-4 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] font-semibold hover:bg-[#C8FF59] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="px-4 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] font-semibold hover:bg-[#C8FF59] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                         >
                           <Send className="w-4 h-4" />
                         </button>
@@ -876,8 +1402,11 @@ export function DashboardPage() {
                     )}
                   </>
                 ) : (
-                  <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500">
-                    Select a conversation to view messages.
+                  <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
+                    <MessageSquare className="w-8 h-8 text-slate-400" />
+                    <p className="text-sm text-slate-500">
+                      Select a conversation to view messages and reply live.
+                    </p>
                   </div>
                 )}
               </div>
@@ -886,54 +1415,370 @@ export function DashboardPage() {
 
           {tab === 'notifications' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Notifications</h2>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiRequest('/api/notifications/read-all', { method: 'POST' });
-                    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-                    adjustUnread({ notifications: -unreadNotifications });
-                  }}
-                  className="text-xs text-lime-700 dark:text-[#B8FF2C] hover:text-[#C8FF59] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <CheckCheck className="w-4 h-4" /> Mark all read
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                  Notifications {unreadNotifications > 0 && `(${unreadNotifications})`}
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-[#0C1220] p-0.5 rounded-lg">
+                    <button
+                      type="button"
+                      aria-pressed={notifFilter === 'all'}
+                      onClick={() => setNotifFilter('all')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                        notifFilter === 'all'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={notifFilter === 'unread'}
+                      onClick={() => setNotifFilter('unread')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                        notifFilter === 'unread'
+                          ? 'bg-[#B8FF2C] text-[#090D16]'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Unread
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const r = await apiRequest<{
+                          unreadNotifications: number;
+                          unreadMessages: number;
+                        }>('/api/notifications/read-all', { method: 'POST' });
+                        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                        setUnreadCounts({
+                          unreadNotifications: r.unreadNotifications,
+                          unreadMessages: r.unreadMessages,
+                        });
+                      } catch (err) {
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'Could not update notifications.',
+                        );
+                      }
+                    }}
+                    className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCheck className="w-4 h-4" /> Mark all read
+                  </button>
+                </div>
               </div>
-              {notifications.length === 0 ? (
+
+              {browserNotifPermission === 'default' && (
+                <div className="rounded-2xl border border-[#B8FF2C]/40 bg-[#B8FF2C]/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <BellRing className="w-5 h-5 text-lime-800 dark:text-[#B8FF2C] shrink-0" />
+                    <p className="text-xs text-slate-800 dark:text-slate-100">
+                      Turn on browser alerts so you never miss a buyer message even in another tab.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void requestBrowserNotifications()}
+                    className="px-4 py-2 rounded-lg bg-[#B8FF2C] text-[#090D16] text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    Allow Browser Alerts
+                  </button>
+                </div>
+              )}
+
+              {filteredNotifications.length === 0 ? (
                 <div className="rounded-2xl glass-surface p-10 text-center text-sm text-slate-600 dark:text-slate-400">
-                  No notifications yet.
+                  {notifFilter === 'unread' ? 'No unread notifications.' : 'No notifications yet.'}
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {notifications.map((n) => (
-                    <button
+                  {filteredNotifications.map((n) => (
+                    <div
                       key={n.id}
-                      type="button"
-                      onClick={async () => {
-                        if (!n.read) {
-                          await apiRequest(`/api/notifications/${n.id}/read`, { method: 'PATCH' });
-                          setNotifications((prev) =>
-                            prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)),
-                          );
-                          adjustUnread({ notifications: -1 });
-                        }
-                        if (n.linkPath) navigate(n.linkPath);
-                      }}
-                      className={`w-full text-left p-4 rounded-2xl border transition-colors cursor-pointer ${
+                      className={`p-4 rounded-2xl border flex items-start justify-between gap-3 ${
                         n.read
                           ? 'glass-surface text-slate-700 dark:text-slate-300'
-                          : 'bg-lime-50 dark:bg-[#152038] border-lime-500/60 dark:border-[#B8FF2C]/40 text-slate-900 dark:text-white'
+                          : 'bg-lime-50 dark:bg-[#152038] border-lime-500/60 dark:border-[#B8FF2C]/45 text-slate-900 dark:text-white'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold">{n.title}</p>
-                        <span className="text-xs text-slate-600 dark:text-slate-400">
-                          {formatRelativeTime(n.createdAt)}
-                        </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!n.read) {
+                            await apiRequest<{
+                              unreadNotifications: number;
+                              unreadMessages: number;
+                            }>(`/api/notifications/${n.id}/read`, { method: 'PATCH' })
+                              .then((r) => {
+                                setNotifications((prev) =>
+                                  prev.map((item) =>
+                                    item.id === n.id ? { ...item, read: true } : item,
+                                  ),
+                                );
+                                setUnreadCounts({
+                                  unreadNotifications: r.unreadNotifications,
+                                  unreadMessages: r.unreadMessages,
+                                });
+                              })
+                              .catch(() => {});
+                          }
+                          if (n.linkPath) navigate(n.linkPath);
+                        }}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-semibold">{n.title}</p>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {formatRelativeTime(n.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Delete notification"
+                        onClick={async () => {
+                          await apiRequest<{
+                            unreadNotifications: number;
+                            unreadMessages: number;
+                          }>(`/api/notifications/${n.id}`, { method: 'DELETE' })
+                            .then((r) => {
+                              setNotifications((prev) => prev.filter((item) => item.id !== n.id));
+                              setUnreadCounts({
+                                unreadNotifications: r.unreadNotifications,
+                                unreadMessages: r.unreadMessages,
+                              });
+                            })
+                            .catch(() => {});
+                        }}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'listings' && (
+            <div className="space-y-4">
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                My Listings
+              </h2>
+              {myListings.length === 0 ? (
+                <div className="rounded-2xl glass-surface p-10 text-center space-y-4">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    You haven&apos;t published any items yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/sell')}
+                    className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-xs font-semibold cursor-pointer"
+                  >
+                    Create Your First Listing
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {myListings.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl glass-surface p-4 flex flex-col sm:flex-row gap-4 sm:items-center justify-between"
+                    >
+                      <div
+                        className="flex items-center gap-4 min-w-0 cursor-pointer"
+                        onClick={() => navigate(`/products/${item.id}`)}
+                      >
+                        <img
+                          src={item.images[0]}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-20 aspect-[4/3] rounded-lg object-cover shrink-0 bg-slate-100 dark:bg-slate-900"
+                        />
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {item.title}
+                          </h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
+                            {formatCurrency(item.price, item.currency)} · {item.condition} ·{' '}
+                            <span
+                              className={`capitalize font-medium ${
+                                item.status === 'active'
+                                  ? 'text-accent'
+                                  : item.status === 'pending'
+                                    ? 'text-amber-500'
+                                    : item.status === 'rejected'
+                                      ? 'text-rose-700 dark:text-rose-300'
+                                      : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {item.status}
+                            </span>{' '}
+                            · {item.views} views
+                          </p>
+                          {item.status === 'rejected' && item.rejectionReason && (
+                            <p className="text-xs text-rose-700 dark:text-rose-300 mt-1">
+                              Moderation note: {item.rejectionReason}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
-                    </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {item.status !== 'pending' && item.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSetListingStatus(item, item.status === 'sold' ? 'active' : 'sold')
+                            }
+                            className="px-3 py-2 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            {item.status === 'sold' ? 'Relist' : 'Mark Sold'}
+                          </button>
+                        )}
+                        {item.status === 'active' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetListingStatus(item, 'archived')}
+                            title="Archive listing"
+                            className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Archive className="w-4 h-4" />
+                          </button>
+                        )}
+                        {item.status === 'archived' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetListingStatus(item, 'active')}
+                            className="px-3 py-2 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            Restore
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/sell?edit=${item.id}`)}
+                          aria-label="Edit listing"
+                          className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        {confirmDeleteId === item.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteListing(item.id)}
+                              className="px-3 py-2 rounded-lg bg-rose-500 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            aria-label="Delete listing"
+                            className="p-2 rounded-lg border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'sales' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                  My Sales &amp; Buyer Inquiries
+                </h2>
+                <span className="font-mono text-xs text-slate-500">
+                  {overview?.stats.soldListings ?? 0} sold
+                </span>
+              </div>
+              {!overview || overview.sales.length === 0 ? (
+                <div className="rounded-2xl glass-surface p-10 text-center text-sm text-slate-600 dark:text-slate-400">
+                  No buyer inquiries on your listings yet.
+                </div>
+              ) : (
+                <div className="rounded-2xl glass-surface p-3 space-y-2">
+                  {overview.sales.map((conv) => renderConversationRow(conv, true))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'purchases' && (
+            <div className="space-y-4">
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                My Purchases &amp; Inquiries
+              </h2>
+              {!overview || overview.purchases.length === 0 ? (
+                <div className="rounded-2xl glass-surface p-10 text-center space-y-3">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    You haven&apos;t contacted any sellers yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/explore')}
+                    className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-xs font-semibold cursor-pointer"
+                  >
+                    Browse Marketplace
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-2xl glass-surface p-3 space-y-2">
+                  {overview.purchases.map((conv) => renderConversationRow(conv, true))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'wishlist' && (
+            <div className="space-y-4">
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                Saved Wishlist
+              </h2>
+              {wishlist.length === 0 ? (
+                <div className="rounded-2xl glass-surface p-10 text-center space-y-4">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Your wishlist is empty.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/explore')}
+                    className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-xs font-semibold cursor-pointer"
+                  >
+                    Browse Marketplace
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {wishlist.map((p) => (
+                    <ProductCard
+                      key={p.id}
+                      product={p}
+                      onWishlistChange={(id, isFav) => {
+                        if (!isFav) setWishlist((prev) => prev.filter((item) => item.id !== id));
+                      }}
+                    />
                   ))}
                 </div>
               )}
@@ -948,7 +1793,8 @@ export function DashboardPage() {
                     Verify Your Student Email
                   </h3>
                   <p className="text-xs text-indigo-900/80 dark:text-indigo-100/80">
-                    Enter the 6-digit OTP sent to your email to display verified status on your listings.
+                    Enter the 6-digit OTP sent to your email to display verified status on your
+                    listings.
                   </p>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
@@ -979,19 +1825,11 @@ export function DashboardPage() {
               )}
 
               <form onSubmit={handleSaveProfile} className="rounded-2xl glass-surface p-6 space-y-4">
-                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">My Profile</h2>
+                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                  My Profile
+                </h2>
                 <div className="flex items-center gap-4 pb-2 border-b border-slate-200/70 dark:border-slate-800/70">
-                  <div className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center justify-center shrink-0">
-                    {profileForm.avatarUrl ? (
-                      <img
-                        src={profileForm.avatarUrl}
-                        alt={profileForm.fullName}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <UserIcon className="w-6 h-6 text-slate-500" />
-                    )}
-                  </div>
+                  <UserAvatar src={profileForm.avatarUrl} name={profileForm.fullName} size="lg" />
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2">
                       <label className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer">
@@ -1015,12 +1853,16 @@ export function DashboardPage() {
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-400">JPEG, PNG, or WebP · Max 2 MB</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      JPEG, PNG, or WebP · Compressed automatically
+                    </p>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs text-slate-700 dark:text-slate-300 block">Full Name</label>
+                    <label className="text-xs text-slate-700 dark:text-slate-300 block">
+                      Full Name
+                    </label>
                     <input
                       type="text"
                       value={profileForm.fullName}
@@ -1029,7 +1871,9 @@ export function DashboardPage() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-xs text-slate-700 dark:text-slate-300 block">College Name</label>
+                    <label className="text-xs text-slate-700 dark:text-slate-300 block">
+                      College Name
+                    </label>
                     <input
                       type="text"
                       value={profileForm.college}
@@ -1039,7 +1883,9 @@ export function DashboardPage() {
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs text-slate-700 dark:text-slate-300 block">Phone Number (optional)</label>
+                  <label className="text-xs text-slate-700 dark:text-slate-300 block">
+                    Phone Number (optional)
+                  </label>
                   <input
                     type="tel"
                     value={profileForm.phone}
@@ -1048,7 +1894,9 @@ export function DashboardPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs text-slate-700 dark:text-slate-300 block">Short Bio</label>
+                  <label className="text-xs text-slate-700 dark:text-slate-300 block">
+                    Short Bio
+                  </label>
                   <textarea
                     rows={3}
                     value={profileForm.bio}
@@ -1076,8 +1924,49 @@ export function DashboardPage() {
           )}
 
           {tab === 'settings' && (
-            <div className="rounded-2xl glass-surface p-6 space-y-5">
-              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Account Settings</h2>
+            <div className="rounded-2xl glass-surface p-6 space-y-6">
+              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                Account &amp; Notification Settings
+              </h2>
+
+              <div className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Browser Message Notifications
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Receive desktop/mobile browser alerts when a buyer or seller sends a message.
+                    </p>
+                  </div>
+                  {browserNotifPermission === 'granted' ? (
+                    <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={browserNotifEnabled}
+                        onChange={(e) => toggleBrowserNotifications(e.target.checked)}
+                        className="accent-[#B8FF2C] w-4 h-4"
+                      />
+                      <span>{browserNotifEnabled ? 'On' : 'Off'}</span>
+                    </label>
+                  ) : browserNotifPermission === 'denied' ? (
+                    <span className="text-[11px] font-medium text-rose-600 dark:text-rose-300 shrink-0">
+                      Blocked in browser
+                    </span>
+                  ) : browserNotifPermission === 'unsupported' ? (
+                    <span className="text-[11px] text-slate-500 shrink-0">Unsupported</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void requestBrowserNotifications()}
+                      className="px-3 py-1.5 rounded-lg bg-[#B8FF2C] text-[#090D16] text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      Enable
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="space-y-1 text-sm text-slate-700 dark:text-slate-300">
                 <p>Account Email: {user.email}</p>
                 <p>Role: {user.role === 'admin' ? 'Administrator' : 'Student'}</p>

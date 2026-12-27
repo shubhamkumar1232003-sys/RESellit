@@ -526,6 +526,12 @@ export async function pgMarkAllNotificationsRead(userId: string): Promise<void> 
   await sb.from('notifications').update({ read: true }).eq('user_id', userId);
 }
 
+export async function pgDeleteNotification(id: string, userId: string): Promise<void> {
+  const sb = getSupabaseAdmin();
+  if (!sb) return;
+  await sb.from('notifications').delete().eq('id', id).eq('user_id', userId);
+}
+
 export async function pgUpsertReport(r: ReportRecord): Promise<void> {
   const sb = getSupabaseAdmin();
   if (!sb) return;

@@ -84,6 +84,68 @@ export function ExplorePage() {
     navigate('/explore', { replace: true });
   };
 
+  const priceRangeInvalid =
+    minPrice.trim() !== '' &&
+    maxPrice.trim() !== '' &&
+    Number.isFinite(Number(minPrice)) &&
+    Number.isFinite(Number(maxPrice)) &&
+    Number(minPrice) > Number(maxPrice);
+
+  const activeCategoryName =
+    category !== 'all' ? categories.find((c) => c.slug === category)?.name || category : null;
+
+  const activeChips: { key: string; label: string; onClear: () => void }[] = [];
+  if (query.trim()) {
+    activeChips.push({
+      key: 'query',
+      label: `"${query.trim()}"`,
+      onClear: () => {
+        setQuery('');
+        setPage(1);
+      },
+    });
+  }
+  if (activeCategoryName) {
+    activeChips.push({
+      key: 'category',
+      label: activeCategoryName,
+      onClear: () => {
+        setCategory('all');
+        setPage(1);
+      },
+    });
+  }
+  if (condition !== 'all') {
+    activeChips.push({
+      key: 'condition',
+      label: `Condition: ${condition}`,
+      onClear: () => {
+        setCondition('all');
+        setPage(1);
+      },
+    });
+  }
+  if (minPrice.trim()) {
+    activeChips.push({
+      key: 'minPrice',
+      label: `Min ₹${minPrice}`,
+      onClear: () => {
+        setMinPrice('');
+        setPage(1);
+      },
+    });
+  }
+  if (maxPrice.trim()) {
+    activeChips.push({
+      key: 'maxPrice',
+      label: `Max ₹${maxPrice}`,
+      onClear: () => {
+        setMaxPrice('');
+        setPage(1);
+      },
+    });
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -139,7 +201,7 @@ export function ExplorePage() {
             className="lg:hidden px-4 py-3 rounded-xl bg-white dark:bg-[#111827] border border-slate-300/70 dark:border-slate-700/70 text-sm text-slate-900 dark:text-slate-200 inline-flex items-center gap-2 cursor-pointer"
           >
             <SlidersHorizontal className="w-4 h-4" />
-            <span>Filters</span>
+            <span>Filters{activeChips.length > 0 ? ` (${activeChips.length})` : ''}</span>
           </button>
         </div>
       </div>
@@ -250,12 +312,40 @@ export function ExplorePage() {
                   className="px-3 py-2 rounded-lg bg-slate-100 dark:bg-[#0C1220] border border-slate-300/70 dark:border-slate-700/70 text-xs text-slate-900 dark:text-white tabular-nums focus:border-[#B8FF2C] focus:outline-none"
                 />
               </div>
+              {priceRangeInvalid && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug">
+                  Min price is higher than max price. Adjust either bound to see matching listings.
+                </p>
+              )}
             </div>
           </div>
         </aside>
 
         {/* Product Grid */}
-        <div className="lg:col-span-9 space-y-8">
+        <div className="lg:col-span-9 space-y-6">
+          {activeChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={chip.onClear}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-200/80 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 hover:bg-slate-300/80 dark:hover:bg-slate-700/80 cursor-pointer"
+                >
+                  <span>{chip.label}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs font-medium text-lime-700 dark:text-[#B8FF2C] hover:underline px-2 py-1 cursor-pointer"
+              >
+                Clear All
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200">
               {error}
