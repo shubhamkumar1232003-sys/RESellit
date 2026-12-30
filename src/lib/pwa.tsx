@@ -35,6 +35,7 @@ interface PWAContextValue {
   // Real Web Push
   pushSupported: boolean;
   pushConfigured: boolean;
+  pushConfigReason: string | null;
   pushSubscribed: boolean;
   pushBusy: boolean;
   pushError: string | null;
@@ -95,6 +96,7 @@ export function PWAProvider({ children }: { children: ReactNode }) {
   const [swRegistered, setSwRegistered] = useState(false);
 
   const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushConfigReason, setPushConfigReason] = useState<string | null>(null);
   const [pushPublicKey, setPushPublicKey] = useState<string | null>(null);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
@@ -235,13 +237,17 @@ export function PWAProvider({ children }: { children: ReactNode }) {
 
   const refreshPushState = useCallback(async () => {
     try {
-      const cfg = await apiRequest<{ configured: boolean; publicKey: string | null }>(
-        '/api/push/config',
-      );
+      const cfg = await apiRequest<{
+        configured: boolean;
+        publicKey: string | null;
+        reason?: string;
+      }>('/api/push/config');
       setPushConfigured(Boolean(cfg.configured && cfg.publicKey));
+      setPushConfigReason(cfg.configured ? null : cfg.reason || 'missing_keys');
       setPushPublicKey(cfg.publicKey || null);
     } catch {
       setPushConfigured(false);
+      setPushConfigReason('missing_keys');
       setPushPublicKey(null);
     }
 
@@ -413,6 +419,7 @@ export function PWAProvider({ children }: { children: ReactNode }) {
         swRegistered,
         pushSupported,
         pushConfigured,
+        pushConfigReason,
         pushSubscribed,
         pushBusy,
         pushError,

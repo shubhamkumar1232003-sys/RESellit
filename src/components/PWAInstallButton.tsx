@@ -19,7 +19,7 @@ export function PWAInstallButton({ variant = 'header', className = '' }: PWAInst
       return (
         <div className="rounded-xl bg-[#B8FF2C]/10 border border-[#B8FF2C]/35 p-4 flex items-center gap-3">
           <img
-            src="/icons/icon-72x72.png"
+            src="/icons/icon-72.png?v=2"
             alt="RESellit"
             className="w-10 h-10 rounded-xl shrink-0"
           />
@@ -55,7 +55,7 @@ export function PWAInstallButton({ variant = 'header', className = '' }: PWAInst
       <div className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <img
-            src="/icons/icon-72x72.png"
+            src="/icons/icon-72.png?v=2"
             alt="RESellit"
             className="w-11 h-11 rounded-xl shrink-0 border border-slate-300/60 dark:border-slate-700/60"
           />
@@ -117,7 +117,7 @@ export function PWAInstallGuideModal() {
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <img
-              src="/icons/icon-96x96.png"
+              src="/icons/icon-96.png?v=2"
               alt="RESellit"
               className="w-12 h-12 rounded-2xl border border-slate-300/60 dark:border-slate-700/60 shrink-0"
             />

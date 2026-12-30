@@ -1,16 +1,18 @@
 /* RESellit Service Worker — Safe Static Caching, Clean Updates & Web Push */
-const CACHE_VERSION = 'v1.0.0';
+const CACHE_VERSION = 'v2.0.0';
 const STATIC_CACHE = `resellit-static-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [
   OFFLINE_URL,
-  '/manifest.webmanifest',
-  '/favicon.ico',
-  '/apple-touch-icon.png',
-  '/icons/icon-192x192.png',
-  '/icons/icon-512x512.png',
-  '/icons/maskable-192x192.png',
+  '/manifest.webmanifest?v=2',
+  '/favicon.ico?v=2',
+  '/favicon.svg?v=2',
+  '/apple-touch-icon.png?v=2',
+  '/icons/icon-192.png?v=2',
+  '/icons/icon-512.png?v=2',
+  '/icons/maskable-192.png?v=2',
+  '/icons/maskable-512.png?v=2',
 ];
 
 const STATIC_EXTENSIONS = /\.(?:js|css|png|jpg|jpeg|webp|svg|ico|woff|woff2|ttf)$/i;
@@ -134,6 +136,7 @@ self.addEventListener('fetch', (event) => {
         url.pathname === '/manifest.webmanifest' ||
         url.pathname === '/apple-touch-icon.png' ||
         url.pathname === '/favicon.ico' ||
+        url.pathname === '/favicon.svg' ||
         STATIC_EXTENSIONS.test(url.pathname)));
 
   if (!isStaticAsset) {
@@ -199,8 +202,8 @@ self.addEventListener('push', (event) => {
       body,
       tag,
       renotify: true,
-      icon: '/icons/icon-192x192.png',
-      badge: '/icons/icon-96x96.png',
+      icon: '/icons/icon-192.png?v=2',
+      badge: '/icons/icon-96.png?v=2',
       vibrate: [120, 60, 120],
       data: { url: targetUrl },
     }),

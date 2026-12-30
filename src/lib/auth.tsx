@@ -144,8 +144,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const n = new Notification(title, {
           body,
           tag: tag || title,
-          icon: '/icons/icon-192x192.png',
-          badge: '/icons/icon-96x96.png',
+          icon: '/icons/icon-192.png?v=2',
+          badge: '/icons/icon-96.png?v=2',
         });
         n.onclick = () => {
           window.focus();

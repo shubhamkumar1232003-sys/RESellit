@@ -2,36 +2,68 @@ import { sendNotification, setVapidDetails } from 'web-push';
 import type { PushSubscriptionRecord } from './types.ts';
 
 let configured = false;
-let initialized = false;
 let publicKeyCache = '';
+let lastConfigError = '';
+
+function cleanEnv(value: string | undefined): string {
+  return (value || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
+function normalizeSubject(raw: string): string {
+  const cleaned = cleanEnv(raw);
+  if (!cleaned) {
+    const emailFrom = cleanEnv(process.env['EMAIL_FROM']);
+    const match = emailFrom.match(/<([^>]+)>/);
+    const addr = match?.[1] || (emailFrom.includes('@') ? emailFrom : 'shubhamkumar1232003@gmail.com');
+    return `mailto:${addr}`;
+  }
+  if (cleaned.startsWith('mailto:') || cleaned.startsWith('https://')) {
+    return cleaned;
+  }
+  if (cleaned.includes('@')) {
+    return `mailto:${cleaned}`;
+  }
+  return 'mailto:shubhamkumar1232003@gmail.com';
+}
 
 function ensureInitialized(): boolean {
-  if (initialized) return configured;
-  initialized = true;
-
-  const publicKey = process.env['VAPID_PUBLIC_KEY']?.trim() || '';
-  const privateKey = process.env['VAPID_PRIVATE_KEY']?.trim() || '';
-  const subject =
-    process.env['VAPID_SUBJECT']?.trim() ||
-    (process.env['EMAIL_FROM']?.trim().match(/<([^>]+)>/)?.[1]
-      ? `mailto:${process.env['EMAIL_FROM']!.trim().match(/<([^>]+)>/)![1]}`
-      : 'mailto:shubhamkumar1232003@gmail.com');
+  const publicKey = cleanEnv(process.env['VAPID_PUBLIC_KEY']);
+  const privateKey = cleanEnv(process.env['VAPID_PRIVATE_KEY']);
 
   if (!publicKey || !privateKey) {
     configured = false;
     publicKeyCache = '';
+    lastConfigError = 'missing_keys';
     return false;
   }
+
+  if (configured && publicKeyCache === publicKey) {
+    return true;
+  }
+
+  const subject = normalizeSubject(process.env['VAPID_SUBJECT'] || '');
 
   try {
     setVapidDetails(subject, publicKey, privateKey);
     publicKeyCache = publicKey;
     configured = true;
+    lastConfigError = '';
     return true;
   } catch (err) {
-    console.warn('[Push] Invalid VAPID configuration; Web Push disabled:', err instanceof Error ? err.message : err);
+    const rawMsg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    let safeReason = 'invalid_keys';
+    if (rawMsg.includes('public key') && rawMsg.includes('65') && publicKey.length === 43 && privateKey.length >= 86) {
+      safeReason = 'keys_swapped';
+    } else if (rawMsg.includes('subject')) {
+      safeReason = 'invalid_subject';
+    }
+    console.warn('[Push] Invalid VAPID configuration; Web Push disabled:', safeReason);
     configured = false;
     publicKeyCache = '';
+    lastConfigError = safeReason;
     return false;
   }
 }
@@ -42,6 +74,22 @@ export function isWebPushConfigured(): boolean {
 
 export function getVapidPublicKey(): string | null {
   return ensureInitialized() ? publicKeyCache : null;
+}
+
+export function getWebPushConfigStatus(): {
+  configured: boolean;
+  publicKey: string | null;
+  reason?: string;
+} {
+  const ok = ensureInitialized();
+  if (ok) {
+    return { configured: true, publicKey: publicKeyCache };
+  }
+  return {
+    configured: false,
+    publicKey: null,
+    reason: lastConfigError || 'missing_keys',
+  };
 }
 
 export interface WebPushPayload {

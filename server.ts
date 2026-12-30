@@ -60,7 +60,7 @@ import {
   pgUpsertReport,
 } from './server/pgSync.ts';
 import {
-  getVapidPublicKey,
+  getWebPushConfigStatus,
   isWebPushConfigured,
   sendWebPushToSubscriptions,
 } from './server/push.ts';
@@ -2587,10 +2587,7 @@ const pushSubscribeSchema = z.object({
 });
 
 app.get('/api/push/config', (_req, res) => {
-  res.json({
-    configured: isWebPushConfigured(),
-    publicKey: getVapidPublicKey(),
-  });
+  res.json(getWebPushConfigStatus());
 });
 
 app.get('/api/push/status', requireAuth, (req: AuthRequest, res) => {
