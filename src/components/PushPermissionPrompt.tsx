@@ -23,13 +23,16 @@ export function PushPermissionPrompt() {
   const [visible, setVisible] = useState(false);
   const [enabling, setEnabling] = useState(false);
 
+  const needsBrowserPermission = browserNotifPermission === 'default';
+  const needsBackgroundPush =
+    browserNotifPermission === 'granted' && pushSupported && pushConfigured && !pushSubscribed;
+
   const shouldOffer =
     Boolean(user) &&
     path !== '/auth' &&
     typeof window !== 'undefined' &&
     'Notification' in window &&
-    browserNotifPermission === 'default' &&
-    !pushSubscribed &&
+    (needsBrowserPermission || needsBackgroundPush) &&
     !isRecentlyDismissed();
 
   // Appear smoothly right after opening the site (short delay avoids jarring initial flash)
@@ -60,11 +63,17 @@ export function PushPermissionPrompt() {
   const handleEnable = async () => {
     setEnabling(true);
     try {
-      if (pushSupported && pushConfigured) {
+      const permission = await requestBrowserNotifications();
+      if (permission === 'granted' && pushSupported && pushConfigured) {
         await subscribeToPush();
       }
-      // Sync AuthProvider's Notification.permission state (and cover browsers without PushManager)
-      await requestBrowserNotifications();
+      if (permission === 'default') {
+        try {
+          localStorage.setItem(DISMISS_KEY, String(Date.now()));
+        } catch {
+          // ignore storage errors
+        }
+      }
     } finally {
       setEnabling(false);
       setVisible(false);
@@ -75,12 +84,12 @@ export function PushPermissionPrompt() {
     <div
       role="dialog"
       aria-label="Enable message alerts"
-      className="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-[360px] z-40 rounded-2xl border border-[#B8FF2C]/45 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md shadow-2xl p-4 space-y-3"
+      className="fixed bottom-18 lg:bottom-5 left-4 right-4 sm:right-auto sm:w-[360px] z-40 rounded-2xl border border-teal-200 dark:border-teal-800/70 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl p-4 space-y-3"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#B8FF2C]/20 border border-[#B8FF2C]/45 flex items-center justify-center shrink-0">
-            <BellRing className="w-4 h-4 text-lime-800 dark:text-[#B8FF2C]" />
+          <div className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/70 border border-teal-200 dark:border-teal-800 flex items-center justify-center shrink-0">
+            <BellRing className="w-4 h-4 text-[#0B3B8C] dark:text-teal-300" />
           </div>
           <div className="min-w-0">
             <p className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
@@ -113,7 +122,7 @@ export function PushPermissionPrompt() {
           type="button"
           disabled={enabling || pushBusy}
           onClick={() => void handleEnable()}
-          className="px-4 py-2 rounded-lg text-xs font-bold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] disabled:opacity-60 cursor-pointer"
+          className="px-4 py-2 rounded-xl text-xs font-bold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 disabled:opacity-60 cursor-pointer"
         >
           {enabling || pushBusy ? 'Enabling...' : 'Allow Alerts'}
         </button>

@@ -50,8 +50,8 @@ export function DeveloperDirectory({
     <div
       className={`rounded-2xl glass-surface border transition-colors overflow-hidden ${
         sectionOpen
-          ? 'border-lime-500/45 dark:border-[#B8FF2C]/40'
-          : 'border-slate-200/80 dark:border-slate-800/80 hover:border-lime-500/35 dark:hover:border-[#B8FF2C]/35'
+          ? 'border-[#0D9488]/50 dark:border-teal-500/50'
+          : 'border-slate-200/80 dark:border-slate-800/80 hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
       }`}
     >
       {/* Entire Section Toggle Bar */}
@@ -80,7 +80,7 @@ export function DeveloperDirectory({
         <span
           className={`p-2 rounded-xl border shrink-0 transition-transform duration-300 ${
             sectionOpen
-              ? 'rotate-180 bg-[#B8FF2C]/20 border-[#B8FF2C]/60 text-slate-900 dark:text-[#B8FF2C]'
+              ? 'rotate-180 bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-[#0B3B8C] dark:text-teal-300'
               : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
           }`}
           aria-hidden="true"
@@ -121,7 +121,7 @@ export function DeveloperDirectory({
                     key={dev.id}
                     className={`rounded-2xl bg-slate-50/70 dark:bg-[#0B1120]/70 overflow-hidden border transition-colors ${
                       isOpen
-                        ? 'border-lime-500/45 dark:border-[#B8FF2C]/40'
+                        ? 'border-[#0D9488]/50 dark:border-teal-500/50'
                         : 'border-slate-200/80 dark:border-slate-800/80'
                     }`}
                   >
@@ -164,7 +164,7 @@ export function DeveloperDirectory({
                       <span
                         className={`p-2 rounded-xl border shrink-0 transition-transform duration-200 ${
                           isOpen
-                            ? 'rotate-180 bg-[#B8FF2C]/20 border-[#B8FF2C]/60 text-slate-900 dark:text-[#B8FF2C]'
+                            ? 'rotate-180 bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-[#0B3B8C] dark:text-teal-300'
                             : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
                         }`}
                         aria-hidden="true"
@@ -224,7 +224,7 @@ export function DeveloperDirectory({
                                   <a
                                     href={p.url}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="ml-2 text-accent inline-flex items-center gap-0.5 hover:underline"
                                   >
                                     Link <ExternalLink className="w-3 h-3" />
@@ -241,7 +241,7 @@ export function DeveloperDirectory({
                               <a
                                 href={dev.githubUrl}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-accent hover:underline"
                               >
                                 GitHub <ExternalLink className="w-3 h-3" />
@@ -251,7 +251,7 @@ export function DeveloperDirectory({
                               <a
                                 href={dev.linkedinUrl}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-accent hover:underline"
                               >
                                 LinkedIn <ExternalLink className="w-3 h-3" />
@@ -261,7 +261,7 @@ export function DeveloperDirectory({
                               <a
                                 href={dev.portfolioUrl}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-accent hover:underline"
                               >
                                 Portfolio <ExternalLink className="w-3 h-3" />

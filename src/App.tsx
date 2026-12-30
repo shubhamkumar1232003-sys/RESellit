@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import { Layout } from './components/Layout';
 import { AuthProvider } from './lib/auth';
+import { CampusProvider } from './lib/campus';
 import { PWAProvider } from './lib/pwa';
 import { RouterProvider, useRouter } from './lib/router';
 import { SiteConfigProvider } from './lib/siteConfig';
@@ -69,7 +70,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, RouteErrorBo
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-sm font-semibold hover:bg-[#C8FF59] cursor-pointer"
+            className="px-5 py-2.5 rounded-xl bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 text-sm font-semibold transition-colors cursor-pointer"
           >
             Reload App
           </button>
@@ -169,11 +170,13 @@ export default function App() {
   return (
     <SiteConfigProvider>
       <RouterProvider>
-        <PWAProvider>
-          <AuthProvider>
-            <AppRoutes />
-          </AuthProvider>
-        </PWAProvider>
+        <CampusProvider>
+          <PWAProvider>
+            <AuthProvider>
+              <AppRoutes />
+            </AuthProvider>
+          </PWAProvider>
+        </CampusProvider>
       </RouterProvider>
     </SiteConfigProvider>
   );

@@ -950,31 +950,68 @@ app.get('/api/marketplace/stats', (_req, res) => {
   });
 });
 
+app.get('/api/campuses', (_req, res) => {
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const p of store.state.products) {
+    if (p.status !== 'active') continue;
+    const raw = (p.college || '').trim();
+    if (!raw) continue;
+    const key = raw.toLowerCase();
+    const existing = counts.get(key);
+    if (existing) existing.count += 1;
+    else counts.set(key, { name: raw, count: 1 });
+  }
+  const campuses = Array.from(counts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  res.json({ campuses });
+});
+
 app.get('/api/products', optionalAuth, (req: AuthRequest, res) => {
   const search = String(req.query['search'] || '').trim().toLowerCase();
   const category = String(req.query['category'] || '').trim().toLowerCase();
+  const college = String(req.query['college'] || '').trim().toLowerCase();
   const condition = String(req.query['condition'] || '').trim();
   const sort = String(req.query['sort'] || 'newest').trim();
   const minPriceRaw = req.query['minPrice'];
   const maxPriceRaw = req.query['maxPrice'];
   const trending = req.query['trending'] === 'true';
   const featured = req.query['featured'] === 'true';
+  const deals = req.query['deals'] === 'true';
   const page = Math.max(1, Number(req.query['page'] || 1) || 1);
   const limit = Math.min(48, Math.max(1, Number(req.query['limit'] || 12) || 12));
+
+  const categoryNameBySlug = new Map(
+    store.state.categories.map((c) => [c.slug.toLowerCase(), c.name.toLowerCase()]),
+  );
+  const sellerNameById = new Map(
+    store.state.profiles.map((u) => [u.id, u.fullName.toLowerCase()]),
+  );
 
   let items = store.state.products.filter((p) => p.status === 'active');
 
   if (search) {
-    items = items.filter(
-      (p) =>
+    items = items.filter((p) => {
+      const catName = categoryNameBySlug.get(p.categorySlug.toLowerCase()) || '';
+      const sellerName = sellerNameById.get(p.sellerId) || '';
+      return (
         p.title.toLowerCase().includes(search) ||
         p.description.toLowerCase().includes(search) ||
         p.college.toLowerCase().includes(search) ||
-        p.location.toLowerCase().includes(search),
-    );
+        p.location.toLowerCase().includes(search) ||
+        p.categorySlug.toLowerCase().includes(search) ||
+        catName.includes(search) ||
+        sellerName.includes(search)
+      );
+    });
   }
   if (category && category !== 'all') {
-    items = items.filter((p) => p.categorySlug === category);
+    items = items.filter((p) => p.categorySlug.toLowerCase() === category);
+  }
+  if (college && college !== 'all') {
+    items = items.filter(
+      (p) =>
+        p.college.toLowerCase().includes(college) ||
+        p.location.toLowerCase().includes(college),
+    );
   }
   if (condition && condition !== 'all') {
     const allowedConditions: ProductCondition[] = ['New', 'Like New', 'Good', 'Fair'];
@@ -990,6 +1027,9 @@ app.get('/api/products', optionalAuth, (req: AuthRequest, res) => {
     const max = Number(maxPriceRaw);
     if (Number.isFinite(max)) items = items.filter((p) => p.price <= max);
   }
+  if (deals) {
+    items = items.filter((p) => p.originalPrice !== null && p.originalPrice > p.price);
+  }
   if (featured) {
     items = items.filter((p) => p.isFeatured);
   } else if (trending) {
@@ -1002,6 +1042,12 @@ app.get('/api/products', optionalAuth, (req: AuthRequest, res) => {
     items.sort((a, b) => b.price - a.price);
   } else if (sort === 'popular') {
     items.sort((a, b) => b.views - a.views);
+  } else if (sort === 'discount' || deals) {
+    items.sort((a, b) => {
+      const da = a.originalPrice && a.originalPrice > a.price ? (a.originalPrice - a.price) / a.originalPrice : 0;
+      const db = b.originalPrice && b.originalPrice > b.price ? (b.originalPrice - b.price) / b.originalPrice : 0;
+      return db - da;
+    });
   } else {
     items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
@@ -1173,25 +1219,69 @@ app.post('/api/auth/register', rateLimit('register', 12, 60_000), async (req, re
     : { sent: false, provider: 'none' as const, error: 'Email delivery (Resend) is not configured on the server.' };
 
   if (!emailResult.sent) {
+    // Email delivery is unavailable or restricted (e.g., Resend free sandbox allows only owner email).
+    // Instead of blocking student signup, allow direct Email + Password access while keeping
+    // profile.emailVerified = false so the verified student badge still requires real verification.
     if (supabaseDbActive && createdAuthId) {
       const sb = getSupabaseAdmin();
       if (sb) {
-        try {
-          await sb.from('profiles').delete().eq('id', createdAuthId);
-        } catch {
-          // ignore cleanup failure
-        }
-        try {
-          await sb.auth.admin.deleteUser(createdAuthId);
-        } catch {
-          // ignore cleanup failure
+        const { error: confirmErr } = await sb.auth.admin.updateUserById(createdAuthId, {
+          email_confirm: true,
+        });
+        if (confirmErr) {
+          res.status(500).json({ error: confirmErr.message || 'Could not activate account.' });
+          return;
         }
       }
     }
-    const hint = emailResult.error && /testing emails|only send/i.test(emailResult.error)
-      ? 'Resend free sandbox abhi sirf account owner email par OTP bhej sakta hai. Dusre students ko OTP bhejne ke liye Resend mein apna domain verify karein ya Continue with Google use karein.'
-      : 'OTP email bheja nahi ja saka. Kripya apna email check karein ya Continue with Google use karein.';
-    res.status(502).json({ error: hint });
+
+    store.state.profiles.push(user);
+    createNotification({
+      userId: user.id,
+      type: 'verification',
+      title: 'Welcome to RESellit',
+      body: 'Your account is active. You can verify your student email badge from Profile anytime.',
+      linkPath: '/dashboard?tab=profile',
+    });
+
+    let sessionToken: string | null = null;
+    if (supabaseDbActive) {
+      const anon = createAnonSupabaseClient();
+      if (anon) {
+        const { data: signedIn } = await anon.auth.signInWithPassword({
+          email,
+          password: parsed.data.password,
+        });
+        if (signedIn?.session?.access_token) {
+          sessionToken = signedIn.session.access_token;
+          verifiedJwtCache.set(hashStableToken(sessionToken), {
+            userId: user.id,
+            expiresAt: Date.now() + 60_000,
+          });
+          setSessionCookie(req, res, sessionToken);
+        }
+      }
+    } else {
+      sessionToken = generateOpaqueToken();
+      store.state.sessions.push({
+        tokenHash: hashStableToken(sessionToken),
+        userId: user.id,
+        expiresAt: sessionExpiryIso(),
+        createdAt: now,
+      });
+      setSessionCookie(req, res, sessionToken);
+    }
+
+    persistLocalIfFallback(true);
+    res.status(201).json({
+      requiresVerification: false,
+      email: user.email,
+      emailSent: false,
+      token: sessionToken,
+      user: toSelfProfile(user),
+      message:
+        'Account created! You are signed in now. (Email OTP is optional until email delivery is verified.)',
+    });
     return;
   }
 
@@ -1270,14 +1360,8 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), async (req, res) => 
       res.status(403).json({ error: 'This account has been suspended by moderation.' });
       return;
     }
-    if (user.role !== 'admin' && !user.emailVerified) {
-      res.status(403).json({
-        error: 'Please verify your email using the 6-digit OTP before signing in.',
-        requiresVerification: true,
-        email: user.email,
-      });
-      return;
-    }
+    // Note: Keep user.emailVerified accurate on the profile (unverified badge until real OTP/Google).
+    // Do not lock out valid password accounts when email OTP delivery is unavailable.
     const sessionToken = data.session.access_token;
     verifiedJwtCache.set(hashStableToken(sessionToken), {
       userId: user.id,
@@ -1297,14 +1381,7 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), async (req, res) => 
     res.status(403).json({ error: 'This account has been suspended by moderation.' });
     return;
   }
-  if (user.role !== 'admin' && !user.emailVerified) {
-    res.status(403).json({
-      error: 'Please verify your email using the 6-digit OTP before signing in.',
-      requiresVerification: true,
-      email: user.email,
-    });
-    return;
-  }
+  // Keep emailVerified false until actually verified via OTP without blocking valid password login.
 
   const sessionToken = generateOpaqueToken();
   store.state.sessions.push({
@@ -1670,7 +1747,7 @@ app.post('/api/auth/forgot-password', rateLimit('forgot', 8, 60_000), async (req
   });
 });
 
-app.post('/api/auth/reset-password', async (req, res) => {
+app.post('/api/auth/reset-password', rateLimit('reset_pw', 10, 60_000), async (req, res) => {
   pruneExpiredTokens();
   const token = String(req.body?.token || '').trim();
   const newPassword = String(req.body?.newPassword || '');
@@ -2579,7 +2656,28 @@ const pushSubscribeSchema = z.object({
     .string()
     .url()
     .max(2048)
-    .refine((v) => v.startsWith('https://'), 'Push endpoint must use HTTPS.'),
+    .refine((v) => {
+      try {
+        const parsed = new URL(v);
+        if (parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        if (
+          host === 'localhost' ||
+          host === '::1' ||
+          host.endsWith('.local') ||
+          /^127\./.test(host) ||
+          /^10\./.test(host) ||
+          /^192\.168\./.test(host) ||
+          /^169\.254\./.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+        ) {
+          return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Push endpoint must be a valid public HTTPS URL.'),
   keys: z.object({
     p256dh: z.string().min(16).max(512),
     auth: z.string().min(8).max(256),
@@ -2662,7 +2760,7 @@ app.post('/api/push/unsubscribe', requireAuth, (req: AuthRequest, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/push/test', requireAuth, rateLimit('push_test', 5, 60_000), async (req: AuthRequest, res) => {
+app.post('/api/push/test', requireAuth, requireAdmin, rateLimit('push_test', 5, 60_000), async (req: AuthRequest, res) => {
   if (!isWebPushConfigured()) {
     res.status(503).json({
       error: 'Web Push keys (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY) are not configured on the server yet.',
@@ -3685,6 +3783,8 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const studioAssetsDir = path.resolve(process.cwd(), 'src/assets/images');
+    app.use('/src/assets/images', express.static(studioAssetsDir, { maxAge: '30d' }));
     app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {

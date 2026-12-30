@@ -453,7 +453,7 @@ export function AdminCmsPanel({ onNotify, onError }: Props) {
                     onChange={(e) =>
                       setHomepage((h) => ({ ...h, [key]: e.target.checked }))
                     }
-                    className="accent-[#B8FF2C]"
+                    className="accent-[#0D9488]"
                   />
                   <span>{label}</span>
                 </label>
@@ -726,7 +726,7 @@ export function AdminCmsPanel({ onNotify, onError }: Props) {
                   type="checkbox"
                   checked={bannerDraft.isEnabled}
                   onChange={(e) => setBannerDraft((b) => ({ ...b, isEnabled: e.target.checked }))}
-                  className="accent-[#B8FF2C]"
+                  className="accent-[#0D9488]"
                 />
                 Enabled
               </label>
@@ -840,7 +840,7 @@ export function AdminCmsPanel({ onNotify, onError }: Props) {
                   type="checkbox"
                   checked={faqDraft.isActive}
                   onChange={(e) => setFaqDraft((f) => ({ ...f, isActive: e.target.checked }))}
-                  className="accent-[#B8FF2C]"
+                  className="accent-[#0D9488]"
                 />
                 Visible on Help page
               </label>
@@ -1148,7 +1148,7 @@ export function AdminCmsPanel({ onNotify, onError }: Props) {
                 onChange={(e) =>
                   setSettings((s) => ({ ...s, requireListingApproval: e.target.checked }))
                 }
-                className="accent-[#B8FF2C]"
+                className="accent-[#0D9488]"
               />
               Require admin approval for new student listings
             </label>
@@ -1159,7 +1159,7 @@ export function AdminCmsPanel({ onNotify, onError }: Props) {
                 onChange={(e) =>
                   setSettings((s) => ({ ...s, maintenanceMode: e.target.checked }))
                 }
-                className="accent-[#B8FF2C]"
+                className="accent-[#0D9488]"
               />
               Maintenance Mode (blocks non-admin visitors)
             </label>

@@ -12,7 +12,7 @@ export function PWAChrome() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl border border-amber-400/50 bg-[#151E31]/95 px-3.5 py-2 text-xs font-medium text-amber-200 shadow-2xl backdrop-blur-md"
+          className="fixed bottom-18 lg:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl border border-amber-400/50 bg-slate-900/95 px-3.5 py-2 text-xs font-medium text-amber-200 shadow-2xl backdrop-blur-md"
         >
           <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span>You’re offline — private data isn’t cached.</span>
@@ -24,10 +24,10 @@ export function PWAChrome() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md rounded-2xl border border-[#B8FF2C]/60 bg-[#0C1220]/95 backdrop-blur-md shadow-2xl px-4 py-3 flex items-center justify-between gap-3"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md rounded-2xl border border-teal-400/60 bg-slate-900/95 backdrop-blur-md shadow-2xl px-4 py-3 flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <RefreshCw className="w-4 h-4 text-[#B8FF2C] shrink-0" />
+            <RefreshCw className="w-4 h-4 text-teal-400 shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-bold text-white truncate">
                 New RESellit update ready
@@ -41,7 +41,7 @@ export function PWAChrome() {
             <button
               type="button"
               onClick={applyUpdate}
-              className="px-3 py-1.5 rounded-lg bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] text-xs font-bold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer"
             >
               Update
             </button>

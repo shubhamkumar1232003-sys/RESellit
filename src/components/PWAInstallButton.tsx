@@ -17,7 +17,7 @@ export function PWAInstallButton({ variant = 'header', className = '' }: PWAInst
   if (isInstalled) {
     if (variant === 'card') {
       return (
-        <div className="rounded-xl bg-[#B8FF2C]/10 border border-[#B8FF2C]/35 p-4 flex items-center gap-3">
+        <div className="rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 p-4 flex items-center gap-3">
           <img
             src="/icons/icon-72.png?v=2"
             alt="RESellit"
@@ -42,7 +42,7 @@ export function PWAInstallButton({ variant = 'header', className = '' }: PWAInst
       <button
         type="button"
         onClick={() => void promptInstall()}
-        className={`flex w-full items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border border-[#B8FF2C]/60 bg-[#B8FF2C]/12 text-lime-800 dark:text-[#B8FF2C] hover:bg-[#B8FF2C]/20 transition-colors cursor-pointer ${className}`}
+        className={`flex w-full items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-[#0B3B8C] dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors cursor-pointer ${className}`}
       >
         <Download className="w-4 h-4 shrink-0" />
         <span>Install RESellit App</span>
@@ -73,7 +73,7 @@ export function PWAInstallButton({ variant = 'header', className = '' }: PWAInst
         <button
           type="button"
           onClick={() => void promptInstall()}
-          className="px-4 py-2 rounded-lg bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+          className="px-4 py-2 rounded-xl bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Install RESellit App</span>
@@ -88,7 +88,7 @@ export function PWAInstallButton({ variant = 'header', className = '' }: PWAInst
       type="button"
       onClick={() => void promptInstall()}
       title="Install RESellit App"
-      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#B8FF2C]/55 bg-[#B8FF2C]/10 text-lime-800 dark:text-[#B8FF2C] hover:bg-[#B8FF2C]/20 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${className}`}
+      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-[#0B3B8C] dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${className}`}
     >
       <Download className="w-3.5 h-3.5" />
       <span>Install App</span>
@@ -145,12 +145,12 @@ export function PWAInstallGuideModal() {
 
         {isIOS ? (
           <div className="space-y-3 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 text-sm text-slate-700 dark:text-slate-300">
-            <p className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-[#0B3B8C] dark:text-teal-300 flex items-center gap-1.5">
               <Smartphone className="w-3.5 h-3.5" /> iPhone / iPad (Safari)
             </p>
             <ol className="space-y-2.5 text-xs leading-relaxed">
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   1
                 </span>
                 <span>
@@ -162,7 +162,7 @@ export function PWAInstallGuideModal() {
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   2
                 </span>
                 <span>
@@ -174,7 +174,7 @@ export function PWAInstallGuideModal() {
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   3
                 </span>
                 <span>
@@ -186,12 +186,12 @@ export function PWAInstallGuideModal() {
           </div>
         ) : isAndroid ? (
           <div className="space-y-3 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 text-sm text-slate-700 dark:text-slate-300">
-            <p className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-[#0B3B8C] dark:text-teal-300 flex items-center gap-1.5">
               <Smartphone className="w-3.5 h-3.5" /> Android Browser Steps
             </p>
             <ol className="space-y-2.5 text-xs leading-relaxed">
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   1
                 </span>
                 <span>
@@ -203,7 +203,7 @@ export function PWAInstallGuideModal() {
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   2
                 </span>
                 <span>
@@ -211,7 +211,7 @@ export function PWAInstallGuideModal() {
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   3
                 </span>
                 <span>Confirm to add RESellit to your app drawer and home screen.</span>
@@ -220,12 +220,12 @@ export function PWAInstallGuideModal() {
           </div>
         ) : isMacSafari ? (
           <div className="space-y-3 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 text-sm text-slate-700 dark:text-slate-300">
-            <p className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-[#0B3B8C] dark:text-teal-300 flex items-center gap-1.5">
               <Monitor className="w-3.5 h-3.5" /> macOS Safari
             </p>
             <ol className="space-y-2.5 text-xs leading-relaxed">
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   1
                 </span>
                 <span>
@@ -234,7 +234,7 @@ export function PWAInstallGuideModal() {
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#B8FF2C]/20 text-lime-800 dark:text-[#B8FF2C] font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-teal-100 dark:bg-teal-950/70 text-[#0B3B8C] dark:text-teal-300 font-bold flex items-center justify-center shrink-0 text-[11px]">
                   2
                 </span>
                 <span>
@@ -245,7 +245,7 @@ export function PWAInstallGuideModal() {
           </div>
         ) : (
           <div className="space-y-3 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 text-sm text-slate-700 dark:text-slate-300">
-            <p className="text-xs font-semibold text-lime-700 dark:text-[#B8FF2C] flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-[#0B3B8C] dark:text-teal-300 flex items-center gap-1.5">
               <Monitor className="w-3.5 h-3.5" /> Desktop / Browser Instructions
             </p>
             <ul className="space-y-2 text-xs leading-relaxed">
@@ -267,7 +267,7 @@ export function PWAInstallGuideModal() {
         <button
           type="button"
           onClick={closeInstallGuide}
-          className="w-full py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] text-sm font-semibold cursor-pointer"
+          className="w-full py-2.5 rounded-xl bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 text-sm font-semibold cursor-pointer"
         >
           Got It
         </button>

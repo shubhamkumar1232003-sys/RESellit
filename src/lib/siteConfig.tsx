@@ -3,7 +3,14 @@ import { apiRequest, setDefaultCurrency } from './api';
 import type { AccentPreset, SiteConfig } from '../types';
 
 const ACCENT_MAP: Record<AccentPreset, { main: string; hover: string; ink: string; hexNum: number }> = {
-  lime: { main: '#B8FF2C', hover: '#C8FF59', ink: '#090D16', hexNum: 0xb8ff2c },
+  lime: { main: '#0B3B8C', hover: '#082F70', ink: '#FFFFFF', hexNum: 0x0d9488 },
+  cyan: { main: '#0D9488', hover: '#0F766E', ink: '#FFFFFF', hexNum: 0x0d9488 },
+  amber: { main: '#D97706', hover: '#B45309', ink: '#FFFFFF', hexNum: 0xd97706 },
+  violet: { main: '#4338CA', hover: '#3730A3', ink: '#FFFFFF', hexNum: 0x4338ca },
+};
+
+const DARK_ACCENT_MAP: Record<AccentPreset, { main: string; hover: string; ink: string; hexNum: number }> = {
+  lime: { main: '#14B8A6', hover: '#2DD4BF', ink: '#042F2E', hexNum: 0x14b8a6 },
   cyan: { main: '#22D3EE', hover: '#67E8F9', ink: '#082F49', hexNum: 0x22d3ee },
   amber: { main: '#FBBF24', hover: '#FCD34D', ink: '#1C1917', hexNum: 0xfbbf24 },
   violet: { main: '#A78BFA', hover: '#C4B5FD', ink: '#1E1B4B', hexNum: 0xa78bfa },
@@ -19,12 +26,12 @@ const FALLBACK_CONFIG: SiteConfig = {
     contactPhone: '',
     collegeInfo: 'Built for Indian College Campuses',
     defaultCurrency: 'INR',
-    themeMode: 'dark',
-    accentPreset: 'lime',
-    animationIntensity: 'normal',
+    themeMode: 'light',
+    accentPreset: 'cyan',
+    animationIntensity: 'subtle',
     maintenanceMode: false,
     maintenanceMessage: 'RESellit is undergoing scheduled maintenance.',
-    seoTitle: 'RESellit — Buy Smart. Sell Easy. | Indian Campus Marketplace',
+    seoTitle: 'RESellit — Buy Smart. Sell Easy. | College Campus Marketplace',
     seoDescription:
       'Student-to-student Indian college marketplace for books, handwritten notes, laptops, electronics, hostel essentials, and sports gear.',
     requireListingApproval: false,
@@ -37,25 +44,25 @@ const FALLBACK_CONFIG: SiteConfig = {
     socialInstagram: '',
     importantLinks: [
       { label: 'Explore Products', url: '/explore' },
-      { label: 'Start Selling', url: '/sell' },
+      { label: 'Post Your Ad', url: '/sell' },
       { label: 'About Us', url: '/about' },
       { label: 'Help Center', url: '/help' },
     ],
     updatedAt: '',
   },
   homepage: {
-    heroSubtitle: 'Buy Smart. Sell Easy.',
-    heroHeading: 'Your Campus. Your Marketplace.',
+    heroSubtitle: 'Campus Marketplace',
+    heroHeading: 'Buy and Sell Within Your Campus.',
     heroDescription:
-      "Buy what you need. Sell what you don't. Discover smarter deals from students around you.",
+      'Find affordable textbooks, notes, laptops, bicycles, and hostel essentials from students near you — zero commissions.',
     primaryCtaText: 'Explore Marketplace',
     primaryCtaLink: '/explore',
-    secondaryCtaText: 'Start Selling',
+    secondaryCtaText: 'Post Your Ad',
     secondaryCtaLink: '/sell',
     heroBackgroundUrl: '',
     heroImageUrl: '',
-    show3dSection: true,
-    show3dObjects: true,
+    show3dSection: false,
+    show3dObjects: false,
     showStatsSection: true,
     showCategoriesSection: true,
     showFeaturedSection: true,
@@ -75,20 +82,20 @@ const FALLBACK_CONFIG: SiteConfig = {
     ],
     trustItems: [
       {
-        title: 'Student-focused marketplace',
-        desc: 'Listings highlight campus name, pickup location, and semester relevance.',
+        title: 'Campus-first trading',
+        desc: 'Listings highlight college name, pickup spot, and semester relevance.',
       },
       {
-        title: 'Transparent product info',
-        desc: 'Standardized condition grades from New to Fair plus original MRP comparison in INR.',
+        title: 'Transparent INR pricing',
+        desc: 'Clear condition grades from New to Fair with original MRP comparison.',
       },
       {
-        title: 'Private seller messaging',
-        desc: 'Phone numbers and email stay hidden unless a seller chooses to share them.',
+        title: 'Private in-app chat',
+        desc: 'Your phone number and email stay private unless you choose to share them.',
       },
       {
         title: 'Community reporting',
-        desc: 'Report suspicious items or users directly for server-verified admin moderation.',
+        desc: 'Report suspicious items or accounts directly for admin moderation.',
       },
     ],
     updatedAt: '',
@@ -119,71 +126,112 @@ interface SiteConfigContextValue {
   config: SiteConfig;
   accentHex: number;
   loading: boolean;
+  isDark: boolean;
+  toggleThemeMode: () => void;
   refreshConfig: () => Promise<void>;
+}
+
+const THEME_OVERRIDE_KEY = 'resellit_user_theme_mode';
+
+function getUserThemeOverride(): 'light' | 'dark' | null {
+  try {
+    const v = localStorage.getItem(THEME_OVERRIDE_KEY);
+    return v === 'light' || v === 'dark' ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 const SiteConfigContext = createContext<SiteConfigContextValue>({
   config: FALLBACK_CONFIG,
-  accentHex: ACCENT_MAP.lime.hexNum,
+  accentHex: ACCENT_MAP.cyan.hexNum,
   loading: true,
+  isDark: false,
+  toggleThemeMode: () => {},
   refreshConfig: async () => {},
 });
 
 export function SiteConfigProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<SiteConfig>(FALLBACK_CONFIG);
   const [loading, setLoading] = useState(true);
+  const [userTheme, setUserTheme] = useState<'light' | 'dark' | null>(getUserThemeOverride);
 
-  const applyThemeAndSeo = useCallback((cfg: SiteConfig) => {
-    setDefaultCurrency(cfg.settings.defaultCurrency || 'INR');
-    const root = document.documentElement;
-    if (cfg.settings.themeMode === 'light') {
-      root.classList.remove('dark');
-    } else {
-      root.classList.add('dark');
-    }
-    const accent = ACCENT_MAP[cfg.settings.accentPreset] || ACCENT_MAP.lime;
-    root.style.setProperty('--accent', accent.main);
-    root.style.setProperty('--accent-hover', accent.hover);
-    root.style.setProperty('--accent-ink', accent.ink);
+  // Clean light marketplace default on first load (honors explicit user toggle or light/dark CMS)
+  const effectiveDark = userTheme ? userTheme === 'dark' : false;
 
-    if (cfg.settings.seoTitle) {
-      document.title = cfg.settings.seoTitle;
-    }
-    const descMeta = document.querySelector('meta[name="description"]');
-    if (descMeta && cfg.settings.seoDescription) {
-      descMeta.setAttribute('content', cfg.settings.seoDescription);
-    }
-    if (cfg.settings.faviconUrl) {
-      let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = 'icon';
-        document.head.appendChild(link);
+  const applyThemeAndSeo = useCallback(
+    (cfg: SiteConfig, dark: boolean) => {
+      setDefaultCurrency(cfg.settings.defaultCurrency || 'INR');
+      const root = document.documentElement;
+      if (dark) {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
       }
-      link.href = cfg.settings.faviconUrl;
-    }
+      const palette = dark ? DARK_ACCENT_MAP : ACCENT_MAP;
+      const accent = palette[cfg.settings.accentPreset] || palette.cyan;
+      root.style.setProperty('--accent', accent.main);
+      root.style.setProperty('--accent-hover', accent.hover);
+      root.style.setProperty('--accent-ink', accent.ink);
+
+      if (cfg.settings.seoTitle) {
+        document.title = cfg.settings.seoTitle;
+      }
+      const descMeta = document.querySelector('meta[name="description"]');
+      if (descMeta && cfg.settings.seoDescription) {
+        descMeta.setAttribute('content', cfg.settings.seoDescription);
+      }
+      if (cfg.settings.faviconUrl) {
+        let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+        if (!link) {
+          link = document.createElement('link');
+          link.rel = 'icon';
+          document.head.appendChild(link);
+        }
+        link.href = cfg.settings.faviconUrl;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    applyThemeAndSeo(config, effectiveDark);
+  }, [config, effectiveDark, applyThemeAndSeo]);
+
+  const toggleThemeMode = useCallback(() => {
+    setUserTheme((prev) => {
+      const next = (prev ? prev === 'dark' : false) ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_OVERRIDE_KEY, next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   }, []);
 
   const refreshConfig = useCallback(async () => {
     try {
       const data = await apiRequest<SiteConfig>('/api/site/config');
       setConfig(data);
-      applyThemeAndSeo(data);
     } catch {
-      applyThemeAndSeo(FALLBACK_CONFIG);
+      // keep fallback config
     } finally {
       setLoading(false);
     }
-  }, [applyThemeAndSeo]);
+  }, []);
 
   useEffect(() => {
     void refreshConfig();
   }, [refreshConfig]);
 
-  const accentHex = (ACCENT_MAP[config.settings.accentPreset] || ACCENT_MAP.lime).hexNum;
+  const palette = effectiveDark ? DARK_ACCENT_MAP : ACCENT_MAP;
+  const accentHex = (palette[config.settings.accentPreset] || palette.cyan).hexNum;
 
   return (
-    <SiteConfigContext.Provider value={{ config, accentHex, loading, refreshConfig }}>
+    <SiteConfigContext.Provider
+      value={{ config, accentHex, loading, isDark: effectiveDark, toggleThemeMode, refreshConfig }}
+    >
       {children}
     </SiteConfigContext.Provider>
   );

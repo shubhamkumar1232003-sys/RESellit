@@ -298,7 +298,7 @@ export function AdminDevelopersPanel({ onNotify, onError }: Props) {
               type="checkbox"
               checked={draft.isVisible}
               onChange={(e) => setDraft((d) => ({ ...d, isVisible: e.target.checked }))}
-              className="accent-[#B8FF2C]"
+              className="accent-[#0D9488]"
             />
             Visible on Homepage &amp; About page
           </label>

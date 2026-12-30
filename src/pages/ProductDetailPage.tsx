@@ -156,7 +156,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
         <button
           type="button"
           onClick={() => navigate('/explore')}
-          className="px-5 py-2.5 rounded-xl bg-[#B8FF2C] text-[#090D16] text-sm font-semibold cursor-pointer"
+          className="px-5 py-2.5 rounded-xl bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950 text-sm font-semibold cursor-pointer"
         >
           Back to Marketplace
         </button>
@@ -204,7 +204,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     aria-pressed={activeImage === i}
                     onClick={() => setActiveImage(i)}
                     className={`w-24 aspect-[4/3] rounded-xl overflow-hidden border transition-colors shrink-0 cursor-pointer ${
-                      activeImage === i ? 'border-[#B8FF2C]' : 'border-slate-300/60 dark:border-slate-700/60 opacity-70 hover:opacity-100'
+                      activeImage === i ? 'border-[#0D9488]' : 'border-slate-300/60 dark:border-slate-700/60 opacity-70 hover:opacity-100'
                     }`}
                   >
                     <img src={img} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
@@ -270,7 +270,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
             </div>
 
             <div className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300">
-              <MapPin className="w-4 h-4 text-lime-700 dark:text-[#B8FF2C] mt-0.5 shrink-0" />
+              <MapPin className="w-4 h-4 text-[#0B3B8C] dark:text-teal-300 mt-0.5 shrink-0" />
               <span>
                 {product.location} · {product.college}
               </span>
@@ -286,7 +286,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 <button
                   type="button"
                   onClick={() => navigate(`/sell?edit=${product.id}`)}
-                  className="flex-1 px-5 py-3 rounded-xl text-sm font-semibold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] cursor-pointer"
+                  className="flex-1 px-5 py-3 rounded-xl text-sm font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 cursor-pointer"
                 >
                   Edit Your Listing
                 </button>
@@ -301,7 +301,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     setContactError(null);
                     setContactOpen(true);
                   }}
-                  className="flex-1 px-5 py-3 rounded-xl text-sm font-semibold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 px-5 py-3 rounded-xl text-sm font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Contact Seller</span>
@@ -314,7 +314,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 onClick={handleWishlist}
                 className={`px-5 py-3 rounded-xl text-sm font-semibold border transition-colors inline-flex items-center justify-center gap-2 cursor-pointer ${
                   product.isFavorited
-                    ? 'border-[#B8FF2C] text-lime-800 dark:text-[#B8FF2C] bg-[#B8FF2C]/20 dark:bg-[#B8FF2C]/15'
+                    ? 'border-[#0D9488] text-[#0B3B8C] dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60'
                     : 'border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/70'
                 }`}
               >
@@ -429,7 +429,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 if (contactError) setContactError(null);
               }}
               placeholder="Write your message to the seller..."
-              className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 p-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+              className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 p-3 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
             />
             <div className="flex justify-end gap-3">
               <button
@@ -446,7 +446,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 type="button"
                 disabled={sendingMsg || !initialMessage.trim()}
                 onClick={handleSendMessage}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] disabled:opacity-50 cursor-pointer"
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 disabled:opacity-50 cursor-pointer"
               >
                 {sendingMsg ? 'Sending...' : 'Send Message'}
               </button>
@@ -490,10 +490,10 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 value={reportDetails}
                 onChange={(e) => setReportDetails(e.target.value)}
                 placeholder="Share any context to help moderators review quickly."
-                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 p-3 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 p-3 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
               />
             </div>
-            {reportFeedback && <p className="text-xs text-lime-700 dark:text-[#B8FF2C]">{reportFeedback}</p>}
+            {reportFeedback && <p className="text-xs text-[#0B3B8C] dark:text-teal-300">{reportFeedback}</p>}
             <div className="flex justify-end gap-3">
               <button
                 type="button"

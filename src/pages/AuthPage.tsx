@@ -31,10 +31,19 @@ function GoogleIcon() {
   );
 }
 
+function sanitizeNextPath(raw: string | null): string {
+  if (!raw) return '/dashboard';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/dashboard';
+  }
+  return trimmed;
+}
+
 export function AuthPage() {
   const { setSession } = useAuth();
   const { search, navigate } = useRouter();
-  const nextPath = new URLSearchParams(search).get('next') || '/dashboard';
+  const nextPath = sanitizeNextPath(new URLSearchParams(search).get('next'));
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
@@ -238,11 +247,23 @@ export function AuthPage() {
           requiresVerification: boolean;
           email: string;
           emailSent: boolean;
+          token?: string | null;
+          user?: SelfUser;
           message: string;
         }>('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ fullName, email, password, college, phone, avatarUrl }),
         });
+        if (res.token && res.user) {
+          setSession(res.token, res.user);
+          navigate(nextPath);
+          return;
+        }
+        if (!res.requiresVerification) {
+          setInfo(res.message || 'Account created! Please sign in with your email and password.');
+          setMode('login');
+          return;
+        }
         setPendingEmail(res.email || email.trim().toLowerCase());
         setOtpCode('');
         setResendCooldown(30);
@@ -348,7 +369,7 @@ export function AuthPage() {
                 }}
                 className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'login'
-                    ? 'bg-[#B8FF2C] text-[#090D16]'
+                    ? 'bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -363,7 +384,7 @@ export function AuthPage() {
                 }}
                 className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'register'
-                    ? 'bg-[#B8FF2C] text-[#090D16]'
+                    ? 'bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -386,7 +407,7 @@ export function AuthPage() {
                 href={`${window.location.origin}/auth?next=${encodeURIComponent(nextPath)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block w-full text-center py-2 px-3 rounded-xl border border-[#B8FF2C]/40 bg-[#B8FF2C]/10 text-xs font-semibold text-slate-900 dark:text-[#E5FFB0] hover:bg-[#B8FF2C]/20"
+                className="block w-full text-center py-2 px-3 rounded-xl border border-teal-300 dark:border-teal-700/70 bg-teal-50/80 dark:bg-teal-950/40 text-xs font-semibold text-[#0B3B8C] dark:text-teal-200 hover:bg-teal-500/20"
               >
                 Open Login in New Tab (recommended for Google Sign-In)
               </a>
@@ -407,7 +428,7 @@ export function AuthPage() {
         )}
 
         {info && (
-          <div className="rounded-xl border border-[#B8FF2C]/40 bg-[#B8FF2C]/10 p-3 text-xs text-slate-900 dark:text-[#E5FFB0]">
+          <div className="rounded-xl border border-teal-300 dark:border-teal-700/70 bg-teal-50/80 dark:bg-teal-950/40 p-3 text-xs text-[#0B3B8C] dark:text-teal-200">
             {info}
           </div>
         )}
@@ -423,8 +444,8 @@ export function AuthPage() {
           {mode === 'verify' && (
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0C1220] p-3.5 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#B8FF2C]/15 border border-[#B8FF2C]/35 flex items-center justify-center shrink-0">
-                  <MailCheck className="w-5 h-5 text-slate-900 dark:text-[#B8FF2C]" />
+                <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800/70 flex items-center justify-center shrink-0">
+                  <MailCheck className="w-5 h-5 text-[#0B3B8C] dark:text-teal-300" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-[11px] uppercase tracking-wider text-slate-500">Verification OTP sent to</p>
@@ -449,7 +470,7 @@ export function AuthPage() {
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
-                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.5em] text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.5em] text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
                 />
                 <p className="text-[11px] text-slate-500 text-center">
                   Check your inbox and Spam/Promotions folder if you don&apos;t see it.
@@ -468,7 +489,7 @@ export function AuthPage() {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Riya Sharma"
-                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
                 />
               </div>
               <div className="space-y-1.5">
@@ -479,7 +500,7 @@ export function AuthPage() {
                   value={college}
                   onChange={(e) => setCollege(e.target.value)}
                   placeholder="IIT Bombay"
-                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
                 />
               </div>
               <div className="space-y-1.5">
@@ -491,7 +512,7 @@ export function AuthPage() {
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+91 98765 43210"
-                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
                 />
               </div>
               <div className="space-y-1.5">
@@ -546,7 +567,7 @@ export function AuthPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@college.edu"
-                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
               />
             </div>
           )}
@@ -561,7 +582,7 @@ export function AuthPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
-                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
               />
             </div>
           )}
@@ -575,7 +596,7 @@ export function AuthPage() {
                   type="text"
                   value={resetToken}
                   onChange={(e) => setResetToken(e.target.value)}
-                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white font-mono focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white font-mono focus:border-[#0D9488] focus:outline-none"
                 />
               </div>
               <div className="space-y-1.5">
@@ -587,7 +608,7 @@ export function AuthPage() {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Minimum 8 characters"
-                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#B8FF2C] focus:outline-none"
+                  className="w-full rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
                 />
               </div>
             </>
@@ -596,14 +617,14 @@ export function AuthPage() {
           <button
             type="submit"
             disabled={loading || googleLoading}
-            className="w-full py-3 rounded-xl text-sm font-semibold bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] disabled:opacity-50 transition-colors cursor-pointer"
+            className="w-full py-3 rounded-xl text-sm font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 disabled:opacity-50 transition-colors cursor-pointer"
           >
             {loading
               ? 'Please wait...'
               : mode === 'login'
                 ? 'Sign In'
                 : mode === 'register'
-                  ? 'Send 6-Digit OTP'
+                  ? 'Create Account'
                   : mode === 'verify'
                     ? 'Verify & Activate Account'
                     : mode === 'forgot'
@@ -639,7 +660,7 @@ export function AuthPage() {
                 setError(null);
                 setInfo(null);
               }}
-              className="hover:text-[#B8FF2C] cursor-pointer"
+              className="hover:text-[#0B3B8C] dark:hover:text-teal-300 cursor-pointer"
             >
               Forgot your password?
             </button>
@@ -653,7 +674,7 @@ export function AuthPage() {
                 setInfo(null);
                 setOtpCode('');
               }}
-              className="hover:text-[#B8FF2C] cursor-pointer"
+              className="hover:text-[#0B3B8C] dark:hover:text-teal-300 cursor-pointer"
             >
               Back to Sign In
             </button>

@@ -5,7 +5,7 @@
 
 export interface EmailSendResult {
   sent: boolean;
-  provider: 'resend' | 'none';
+  provider: 'brevo' | 'resend' | 'none';
   error?: string;
 }
 
@@ -16,6 +16,18 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function parseSender(raw: string): { email: string; name?: string } {
+  const trimmed = raw.trim();
+  const match = /^([^<]+)<([^>]+)>$/.exec(trimmed);
+  if (match) {
+    return {
+      name: match[1].trim().replace(/^["']|["']$/g, ''),
+      email: match[2].trim(),
+    };
+  }
+  return { email: trimmed };
 }
 
 function renderEmailShell(title: string, bodyHtml: string): string {
@@ -38,11 +50,67 @@ function renderEmailShell(title: string, bodyHtml: string): string {
 </html>`;
 }
 
-export function isEmailDeliveryConfigured(): boolean {
-  return Boolean(process.env['RESEND_API_KEY']?.trim() && process.env['EMAIL_FROM']?.trim());
+function getBrevoSender(): { email: string; name: string } | null {
+  const raw =
+    process.env['BREVO_SENDER_EMAIL']?.trim() ||
+    process.env['EMAIL_FROM']?.trim() ||
+    '';
+  if (!raw) return null;
+  const parsed = parseSender(raw);
+  if (!parsed.email || !parsed.email.includes('@')) return null;
+  return { email: parsed.email, name: parsed.name || 'RESellit' };
 }
 
-export async function sendEmail(params: {
+export function isEmailDeliveryConfigured(): boolean {
+  const hasBrevo = Boolean(process.env['BREVO_API_KEY']?.trim() && getBrevoSender());
+  const hasResend = Boolean(process.env['RESEND_API_KEY']?.trim() && process.env['EMAIL_FROM']?.trim());
+  return hasBrevo || hasResend;
+}
+
+async function sendViaBrevo(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<EmailSendResult> {
+  const apiKey = process.env['BREVO_API_KEY']?.trim();
+  const sender = getBrevoSender();
+  if (!apiKey || !sender) {
+    return { sent: false, provider: 'none' };
+  }
+  try {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: params.to }],
+        subject: params.subject,
+        htmlContent: params.html,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        sent: false,
+        provider: 'brevo',
+        error: `Brevo HTTP ${res.status}: ${errText.slice(0, 180)}`,
+      };
+    }
+    return { sent: true, provider: 'brevo' };
+  } catch (err) {
+    return {
+      sent: false,
+      provider: 'brevo',
+      error: err instanceof Error ? err.message : 'Brevo email delivery request failed.',
+    };
+  }
+}
+
+async function sendViaResend(params: {
   to: string;
   subject: string;
   html: string;
@@ -68,7 +136,11 @@ export async function sendEmail(params: {
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      return { sent: false, provider: 'resend', error: `Resend HTTP ${res.status}: ${errText.slice(0, 180)}` };
+      return {
+        sent: false,
+        provider: 'resend',
+        error: `Resend HTTP ${res.status}: ${errText.slice(0, 180)}`,
+      };
     }
     return { sent: true, provider: 'resend' };
   } catch (err) {
@@ -78,6 +150,24 @@ export async function sendEmail(params: {
       error: err instanceof Error ? err.message : 'Email delivery request failed.',
     };
   }
+}
+
+export async function sendEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<EmailSendResult> {
+  // Prefer Brevo when configured (delivers to all user emails on free tier without a custom domain)
+  if (process.env['BREVO_API_KEY']?.trim() && getBrevoSender()) {
+    const brevoRes = await sendViaBrevo(params);
+    if (brevoRes.sent) return brevoRes;
+    if (process.env['RESEND_API_KEY']?.trim() && process.env['EMAIL_FROM']?.trim()) {
+      return sendViaResend(params);
+    }
+    return brevoRes;
+  }
+
+  return sendViaResend(params);
 }
 
 export async function sendVerificationEmail(to: string, fullName: string, code: string): Promise<EmailSendResult> {

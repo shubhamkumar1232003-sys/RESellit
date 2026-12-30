@@ -1,5 +1,5 @@
 /* RESellit Service Worker — Safe Static Caching, Clean Updates & Web Push */
-const CACHE_VERSION = 'v2.0.0';
+const CACHE_VERSION = 'v2.0.3';
 const STATIC_CACHE = `resellit-static-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 

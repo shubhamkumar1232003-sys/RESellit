@@ -145,7 +145,7 @@ export function AdminCategoriesPanel({ onNotify, onError }: Props) {
               type="checkbox"
               checked={draft.isActive}
               onChange={(e) => setDraft((d) => ({ ...d, isActive: e.target.checked }))}
-              className="accent-[#B8FF2C]"
+              className="accent-[#0D9488]"
             />
             Active
           </label>
