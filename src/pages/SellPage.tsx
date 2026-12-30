@@ -122,7 +122,7 @@ export function SellPage() {
         </p>
         <button
           type="button"
-          onClick={() => navigate('/dashboard?tab=listings')}
+          onClick={() => navigate('/my-ads')}
           className="px-6 py-3 rounded-xl bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950 text-sm font-semibold hover:bg-[#0D9488] cursor-pointer"
         >
           Go to My Listings

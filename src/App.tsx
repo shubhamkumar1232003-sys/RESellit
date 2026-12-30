@@ -141,6 +141,18 @@ function AppRoutes() {
     content = <SellPage />;
   } else if (normalized === '/auth') {
     content = <AuthPage />;
+  } else if (normalized === '/chats') {
+    content = <DashboardPage standaloneTab="messages" />;
+  } else if (normalized === '/my-ads') {
+    content = <DashboardPage standaloneTab="listings" />;
+  } else if (normalized === '/account') {
+    content = <DashboardPage standaloneTab="profile" />;
+  } else if (normalized === '/settings') {
+    content = <DashboardPage standaloneTab="settings" />;
+  } else if (normalized === '/wishlist') {
+    content = <DashboardPage standaloneTab="wishlist" />;
+  } else if (normalized === '/notifications') {
+    content = <DashboardPage standaloneTab="notifications" />;
   } else if (normalized === '/dashboard') {
     content = <DashboardPage />;
   } else if (normalized === '/admin') {

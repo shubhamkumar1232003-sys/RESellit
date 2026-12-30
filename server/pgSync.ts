@@ -306,9 +306,42 @@ export async function hydrateDatabaseFromSupabase(state: DatabaseSchema): Promis
       socialLinkedin: String(s.social_linkedin || ''),
       socialTwitter: String(s.social_twitter || ''),
       socialInstagram: String(s.social_instagram || ''),
-      importantLinks: Array.isArray(s.important_links)
-        ? (s.important_links as WebsiteSettingsRecord['importantLinks'])
-        : state.websiteSettings.importantLinks,
+      importantLinks: (() => {
+        const raw = Array.isArray(s.important_links)
+          ? (s.important_links as WebsiteSettingsRecord['importantLinks'])
+          : state.websiteSettings.importantLinks;
+        return raw.filter((l) => l && l.label !== '__resellit_campuses__');
+      })(),
+      managedCampuses: (() => {
+        const raw = Array.isArray(s.important_links)
+          ? (s.important_links as WebsiteSettingsRecord['importantLinks'])
+          : [];
+        const meta = raw.find((l) => l && l.label === '__resellit_campuses__');
+        if (!meta?.url) return state.websiteSettings.managedCampuses || [];
+        try {
+          const parsed = JSON.parse(meta.url) as { managed?: unknown };
+          return Array.isArray(parsed.managed)
+            ? parsed.managed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [];
+        } catch {
+          return [];
+        }
+      })(),
+      removedCampuses: (() => {
+        const raw = Array.isArray(s.important_links)
+          ? (s.important_links as WebsiteSettingsRecord['importantLinks'])
+          : [];
+        const meta = raw.find((l) => l && l.label === '__resellit_campuses__');
+        if (!meta?.url) return state.websiteSettings.removedCampuses || [];
+        try {
+          const parsed = JSON.parse(meta.url) as { removed?: unknown };
+          return Array.isArray(parsed.removed)
+            ? parsed.removed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [];
+        } catch {
+          return [];
+        }
+      })(),
       updatedAt: String(s.updated_at || new Date().toISOString()),
     };
   }
@@ -695,7 +728,16 @@ export async function pgSaveSettings(s: WebsiteSettingsRecord): Promise<void> {
     social_linkedin: s.socialLinkedin || '',
     social_twitter: s.socialTwitter || '',
     social_instagram: s.socialInstagram || '',
-    important_links: s.importantLinks || [],
+    important_links: [
+      ...(s.importantLinks || []).filter((l) => l && l.label !== '__resellit_campuses__'),
+      {
+        label: '__resellit_campuses__',
+        url: JSON.stringify({
+          managed: Array.isArray(s.managedCampuses) ? s.managedCampuses : [],
+          removed: Array.isArray(s.removedCampuses) ? s.removedCampuses : [],
+        }),
+      },
+    ],
   });
   if (error) throw new Error(`Failed to save settings: ${error.message}`);
 }

@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AdminCampusesPanel } from '../components/admin/AdminCampusesPanel';
 import { AdminCategoriesPanel } from '../components/admin/AdminCategoriesPanel';
 import { AdminCmsPanel } from '../components/admin/AdminCmsPanel';
 import { AdminDevelopersPanel } from '../components/admin/AdminDevelopersPanel';
@@ -55,6 +56,7 @@ type AdminTab =
   | 'users'
   | 'products'
   | 'categories'
+  | 'campuses'
   | 'reports'
   | 'cms'
   | 'developers'
@@ -475,6 +477,7 @@ export function AdminPage() {
     { id: 'users', label: 'Users' },
     { id: 'products', label: 'Products' },
     { id: 'categories', label: 'Categories' },
+    { id: 'campuses', label: 'Campuses' },
     { id: 'reports', label: 'Reports' },
     { id: 'cms', label: 'Website CMS' },
     { id: 'developers', label: 'Developer Profile' },
@@ -1069,6 +1072,9 @@ export function AdminPage() {
           )}
         </div>
       )}
+
+      {/* Campuses */}
+      {tab === 'campuses' && <AdminCampusesPanel onNotify={notify} onError={notifyError} />}
 
       {/* Website CMS */}
       {tab === 'cms' && <AdminCmsPanel onNotify={notify} onError={notifyError} />}

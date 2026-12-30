@@ -8,7 +8,6 @@ import {
   MessageSquare,
   Plus,
   ShieldCheck,
-  Tag,
 } from 'lucide-react';
 import { DeveloperDirectory } from '../components/DeveloperDirectory';
 import { ProductCard } from '../components/ProductCard';
@@ -29,8 +28,6 @@ export function HomePage() {
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [recommended, setRecommended] = useState<Product[]>([]);
-  const [recent, setRecent] = useState<Product[]>([]);
-  const [deals, setDeals] = useState<Product[]>([]);
   const [stats, setStats] = useState<MarketplaceStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,18 +47,14 @@ export function HomePage() {
       setLoading(true);
       setError(null);
       try {
-        const [catRes, recRes, recentRes, dealsRes, statsRes] = await Promise.all([
+        const [catRes, recRes, statsRes] = await Promise.all([
           apiRequest<{ categories: Category[] }>('/api/categories'),
           apiRequest<{ products: Product[] }>(`/api/products?sort=popular&limit=6${campusQs}`),
-          apiRequest<{ products: Product[] }>(`/api/products?sort=newest&limit=8${campusQs}`),
-          apiRequest<{ products: Product[] }>(`/api/products?deals=true&sort=discount&limit=4${campusQs}`),
           apiRequest<MarketplaceStats>('/api/marketplace/stats'),
         ]);
         if (!active) return;
         setCategories(catRes.categories);
         setRecommended(recRes.products);
-        setRecent(recentRes.products);
-        setDeals(dealsRes.products);
         setStats(statsRes);
       } catch (err) {
         if (!active) return;
@@ -401,81 +394,7 @@ export function HomePage() {
       </section>
     ) : null,
 
-    recent: hp.showRecentSection ? (
-      <section key="recent" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
-        {/* Recently Added Grid */}
-        <div className="space-y-5">
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-                Recently Added
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-                Fresh listings posted by students across campus.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate(exploreUrl({ sort: 'newest' }))}
-              className="text-xs sm:text-sm font-semibold text-[#0B3B8C] dark:text-teal-300 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              View All <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          {loading ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="h-[260px] sm:h-[310px] rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
-              {recent.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Genuine Student Deals Section — shown ONLY when real discounted items exist */}
-        {!loading && deals.length > 0 && (
-          <div className="rounded-3xl bg-gradient-to-br from-teal-50/90 via-white to-blue-50/70 dark:from-slate-900 dark:via-slate-900 dark:to-teal-950/30 border border-teal-200/60 dark:border-teal-800/50 p-5 sm:p-7 space-y-5">
-            <div className="flex items-end justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 rounded-xl bg-teal-600 text-white dark:bg-teal-500 dark:text-slate-950 shrink-0">
-                  <Tag className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-                    Student Deals
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-                    Verified listings priced below their listed original price.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate(exploreUrl({ deals: 'true', sort: 'discount' }))}
-                className="text-xs sm:text-sm font-semibold text-teal-700 dark:text-teal-300 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                All Deals <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-              {deals.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-    ) : null,
+    recent: null,
 
     how_it_works:
       hp.showHowItWorksSection || hp.showTrustSection ? (

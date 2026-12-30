@@ -65,6 +65,8 @@ function defaultWebsiteSettings(): WebsiteSettingsRecord {
       { label: 'About Us', url: '/about' },
       { label: 'Help Center', url: '/help' },
     ],
+    managedCampuses: [],
+    removedCampuses: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -621,7 +623,16 @@ class JsonDatabase {
       pushSubscriptions: Array.isArray(parsed.pushSubscriptions) ? parsed.pushSubscriptions : [],
       reports,
       websiteSettings: parsed.websiteSettings
-        ? { ...defaultWebsiteSettings(), ...parsed.websiteSettings }
+        ? {
+            ...defaultWebsiteSettings(),
+            ...parsed.websiteSettings,
+            managedCampuses: Array.isArray(parsed.websiteSettings.managedCampuses)
+              ? parsed.websiteSettings.managedCampuses.filter((c) => typeof c === 'string' && c.trim().length > 0)
+              : [],
+            removedCampuses: Array.isArray(parsed.websiteSettings.removedCampuses)
+              ? parsed.websiteSettings.removedCampuses.filter((c) => typeof c === 'string' && c.trim().length > 0)
+              : [],
+          }
         : defaultWebsiteSettings(),
       homepageContent: parsed.homepageContent
         ? { ...defaultHomepageContent(), ...parsed.homepageContent }

@@ -7,6 +7,7 @@ import {
   BellRing,
   Check,
   CheckCheck,
+  Clock,
   Edit3,
   Eye,
   Flag,
@@ -98,7 +99,11 @@ function UserAvatar({
   );
 }
 
-export function DashboardPage() {
+interface DashboardPageProps {
+  standaloneTab?: DashTab;
+}
+
+export function DashboardPage({ standaloneTab }: DashboardPageProps = {}) {
   const {
     user,
     authLoading,
@@ -130,7 +135,8 @@ export function DashboardPage() {
   const { search, navigate } = useRouter();
   const params = new URLSearchParams(search);
   const rawTab = params.get('tab') as DashTab | null;
-  const initialTab: DashTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : 'overview';
+  const initialTab: DashTab =
+    standaloneTab || (rawTab && VALID_TABS.includes(rawTab) ? rawTab : 'overview');
   const initialConv = params.get('conv');
 
   const [tab, setTab] = useState<DashTab>(initialTab);
@@ -167,7 +173,7 @@ export function DashboardPage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [sendingMsg, setSendingMsg] = useState(false);
+  const [pendingMsgIds, setPendingMsgIds] = useState<string[]>([]);
   const [blockingUser, setBlockingUser] = useState(false);
   const [reportingUser, setReportingUser] = useState(false);
   const [reportPanelOpen, setReportPanelOpen] = useState(false);
@@ -180,20 +186,29 @@ export function DashboardPage() {
   activeConvIdRef.current = activeConvId;
   const tabRef = useRef<DashTab>(tab);
   tabRef.current = tab;
+  const mobileShowChatRef = useRef<boolean>(mobileShowChat);
+  mobileShowChatRef.current = mobileShowChat;
+  const prevConvIdRef = useRef<string | null>(null);
 
-  // Sync URL query params into tab/conversation selection
+  // Sync standalone prop or URL query params into tab/conversation selection
   useEffect(() => {
     const p = new URLSearchParams(search);
-    const requested = p.get('tab') as DashTab | null;
-    if (requested && VALID_TABS.includes(requested)) {
-      setTab(requested);
+    if (standaloneTab) {
+      setTab(standaloneTab);
+    } else {
+      const requested = p.get('tab') as DashTab | null;
+      if (requested && VALID_TABS.includes(requested)) {
+        setTab(requested);
+      }
     }
     const conv = p.get('conv');
     if (conv) {
       setActiveConvId(conv);
       setMobileShowChat(true);
+    } else if (standaloneTab === 'messages') {
+      setMobileShowChat(false);
     }
-  }, [search]);
+  }, [search, standaloneTab]);
 
   // Report currently open chat to AuthContext so active thread suppresses duplicate toasts
   useEffect(() => {
@@ -266,9 +281,25 @@ export function DashboardPage() {
         const currentConv = activeConvIdRef.current;
 
         if (currentTab === 'messages' && msg.conversationId === currentConv) {
-          setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-          // Explicitly mark incoming message as read ONLY when actively viewing this conversation
-          if (msg.senderId !== user.id && !document.hidden) {
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === msg.id)) return prev;
+            // Replace optimistic temp bubble for sender when real WS echo arrives first
+            if (msg.senderId === user.id) {
+              const tempIdx = prev.findIndex(
+                (m) => m.id.startsWith('tmp_') && m.body === msg.body,
+              );
+              if (tempIdx >= 0) {
+                const copy = [...prev];
+                copy[tempIdx] = msg;
+                return copy;
+              }
+            }
+            return [...prev, msg];
+          });
+          // Mark incoming message as seen ONLY when receiver is actually viewing this open thread
+          const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+          const activelyViewingThread = !document.hidden && (!isMobile || mobileShowChatRef.current);
+          if (msg.senderId !== user.id && activelyViewingThread) {
             void apiRequest<{ unreadMessages: number; unreadNotifications: number }>(
               `/api/conversations/${msg.conversationId}/read`,
               { method: 'POST' },
@@ -292,10 +323,12 @@ export function DashboardPage() {
         }
       },
       onConversationUpdated: (conv) => {
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
         const isViewingConv =
           tabRef.current === 'messages' &&
           activeConvIdRef.current === conv.id &&
-          !document.hidden;
+          !document.hidden &&
+          (!isMobile || mobileShowChatRef.current);
         const nextConv = isViewingConv ? { ...conv, unreadCount: 0 } : conv;
 
         setConversations((prev) => {
@@ -423,9 +456,39 @@ export function DashboardPage() {
     };
   }, [activeConvId, tab, mobileShowChat, user, setUnreadCounts]);
 
+  // Auto-mark active conversation as seen when user returns to browser tab
+  useEffect(() => {
+    if (!user) return;
+    const onFocusVisible = () => {
+      if (document.hidden || tabRef.current !== 'messages' || !activeConvIdRef.current) return;
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      if (isMobile && !mobileShowChatRef.current) return;
+      const cid = activeConvIdRef.current;
+      void apiRequest<{ unreadMessages: number; unreadNotifications: number }>(
+        `/api/conversations/${cid}/read`,
+        { method: 'POST' },
+      )
+        .then((res) => {
+          setUnreadCounts({
+            unreadMessages: res.unreadMessages,
+            unreadNotifications: res.unreadNotifications,
+          });
+          setConversations((prev) => prev.map((c) => (c.id === cid ? { ...c, unreadCount: 0 } : c)));
+        })
+        .catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onFocusVisible);
+    return () => document.removeEventListener('visibilitychange', onFocusVisible);
+  }, [user, setUnreadCounts]);
+
   useEffect(() => {
     if (tab !== 'messages' || !messagesEndRef.current) return;
-    messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const switchedThread = prevConvIdRef.current !== activeConvId;
+    prevConvIdRef.current = activeConvId;
+    messagesEndRef.current.scrollIntoView({
+      behavior: switchedThread ? 'auto' : 'smooth',
+      block: 'end',
+    });
   }, [messages, tab, activeConvId]);
 
   const filteredConversations = useMemo(() => {
@@ -451,7 +514,9 @@ export function DashboardPage() {
     setTab('messages');
     setStatusMsg(null);
     setErrorMsg(null);
-    navigate(`/dashboard?tab=messages&conv=${convId}`, { replace: true });
+    navigate(standaloneTab === 'messages' ? `/chats?conv=${convId}` : `/dashboard?tab=messages&conv=${convId}`, {
+      replace: true,
+    });
   };
 
   if (authLoading) {
@@ -467,19 +532,44 @@ export function DashboardPage() {
   }
 
   if (!user) {
+    const nextPath =
+      standaloneTab === 'messages'
+        ? '/chats'
+        : standaloneTab === 'listings'
+          ? '/my-ads'
+          : standaloneTab === 'profile'
+            ? '/account'
+            : standaloneTab === 'settings'
+              ? '/settings'
+              : standaloneTab === 'wishlist'
+                ? '/wishlist'
+                : standaloneTab === 'notifications'
+                  ? '/notifications'
+                  : '/dashboard';
+    const title =
+      standaloneTab === 'messages'
+        ? 'Your Chats'
+        : standaloneTab === 'listings'
+          ? 'My Ads'
+          : standaloneTab === 'profile'
+            ? 'Your Account'
+            : standaloneTab === 'settings'
+              ? 'Settings'
+              : standaloneTab === 'wishlist'
+                ? 'Your Wishlist'
+                : standaloneTab === 'notifications'
+                  ? 'Notifications'
+                  : 'Your Student Dashboard';
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
-        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
-          Your Student Dashboard
-        </h1>
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">{title}</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Sign in to manage listings, receive real-time buyer alerts, chat live, and track your
-          campus activity.
+          Sign in to access your messages, posted ads, wishlist, profile, and account settings.
         </p>
         <button
           type="button"
-          onClick={() => navigate('/auth?next=/dashboard')}
-          className="px-6 py-3 rounded-xl bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950 text-sm font-semibold hover:bg-[#0D9488] cursor-pointer"
+          onClick={() => navigate(`/auth?next=${encodeURIComponent(nextPath)}`)}
+          className="px-6 py-3 rounded-xl bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 text-sm font-semibold cursor-pointer"
         >
           Login / Sign Up
         </button>
@@ -535,36 +625,67 @@ export function DashboardPage() {
   const handleSendMessage = async (e: FormEvent) => {
     e.preventDefault();
     const draft = messageDraft.trim();
-    if (!activeConvId || !draft || sendingMsg) return;
+    const convId = activeConvId;
+    if (!convId || !draft) return;
     setChatNotice(null);
-    setSendingMsg(true);
+
+    // 0ms optimistic render so chat feels completely instant
+    const tempId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const nowIso = new Date().toISOString();
+    const optimisticMsg: Message = {
+      id: tempId,
+      conversationId: convId,
+      senderId: user.id,
+      body: draft,
+      readBy: [user.id],
+      createdAt: nowIso,
+    };
+
+    setMessageDraft('');
+    setPendingMsgIds((prev) => [...prev, tempId]);
+    setMessages((prev) => [...prev, optimisticMsg]);
+    setConversations((prev) =>
+      prev
+        .map((c) =>
+          c.id === convId ? { ...c, lastMessage: optimisticMsg, lastMessageAt: nowIso } : c,
+        )
+        .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime()),
+    );
+
     try {
       const res = await apiRequest<{ message: Message }>(
-        `/api/conversations/${activeConvId}/messages`,
+        `/api/conversations/${convId}/messages`,
         {
           method: 'POST',
           body: JSON.stringify({ body: draft }),
         },
       );
-      setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
+      setMessages((prev) => {
+        const alreadyHasReal = prev.some((m) => m.id === res.message.id);
+        if (alreadyHasReal) {
+          return prev.filter((m) => m.id !== tempId);
+        }
+        return prev.map((m) => (m.id === tempId ? res.message : m));
+      });
       setConversations((prev) =>
         prev
           .map((c) =>
-            c.id === activeConvId
+            c.id === convId
               ? { ...c, lastMessage: res.message, lastMessageAt: res.message.createdAt }
               : c,
           )
           .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime()),
       );
-      setMessageDraft('');
     } catch (err) {
-      // Preserve draft so the user never loses unsent text when offline/erroring
+      // Remove failed optimistic bubble and restore text so user never loses it
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setMessageDraft((curr) => (curr ? curr : draft));
       setChatNotice({
         tone: 'error',
         text: err instanceof Error ? err.message : 'Message failed to send. Please try again.',
       });
     } finally {
-      setSendingMsg(false);
+      setPendingMsgIds((prev) => prev.filter((id) => id !== tempId));
     }
   };
 
@@ -757,17 +878,28 @@ export function DashboardPage() {
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
             <p
-              className={`text-xs truncate ${
+              className={`text-xs truncate flex items-center gap-1 ${
                 isUnread
                   ? 'text-slate-900 dark:text-slate-100 font-medium'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {conv.lastMessage
-                ? conv.lastMessage.senderId === user.id
-                  ? `You: ${conv.lastMessage.body}`
-                  : conv.lastMessage.body
-                : 'No messages yet'}
+              {conv.lastMessage?.senderId === user.id && (
+                conv.lastMessage.readBy.some((id) => id !== user.id) ? (
+                  <CheckCheck
+                    className="w-3.5 h-3.5 text-sky-500 dark:text-teal-400 shrink-0"
+                    aria-label="Seen"
+                  />
+                ) : (
+                  <Check
+                    className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0"
+                    aria-label="Sent"
+                  />
+                )
+              )}
+              <span className="truncate">
+                {conv.lastMessage ? conv.lastMessage.body : 'No messages yet'}
+              </span>
             </p>
             <div className="flex items-center gap-1 shrink-0">
               {blocked && (
@@ -795,49 +927,209 @@ export function DashboardPage() {
     );
   };
 
+  const standaloneTitle =
+    standaloneTab === 'messages'
+      ? 'Chats'
+      : standaloneTab === 'listings'
+        ? 'My Ads'
+        : standaloneTab === 'profile'
+          ? 'My Account'
+          : standaloneTab === 'settings'
+            ? 'Settings'
+            : standaloneTab === 'wishlist'
+              ? 'Wishlist'
+              : standaloneTab === 'notifications'
+                ? 'Notifications'
+                : null;
+
+  const standaloneSubtitle =
+    standaloneTab === 'messages'
+      ? 'Your real-time conversations with campus buyers & sellers.'
+      : standaloneTab === 'listings'
+        ? 'Manage your active ads, sales, and purchases.'
+        : standaloneTab === 'profile'
+          ? `${user.email} · ${user.college}`
+          : standaloneTab === 'settings'
+            ? 'Manage notifications, privacy, and account preferences.'
+            : standaloneTab === 'wishlist'
+              ? 'Items you saved for later.'
+              : standaloneTab === 'notifications'
+                ? 'Alerts about your messages and listings.'
+                : null;
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 overflow-x-hidden">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 sm:mb-8">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <UserAvatar src={user.avatarUrl} name={user.fullName} size="md" />
-          <div className="min-w-0">
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white truncate">
-              {user.fullName}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 truncate">
-              {user.college} · {user.emailVerified ? 'Verified email' : 'Unverified email'}
-            </p>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 overflow-x-hidden">
+      {/* Focused Page Header */}
+      {standaloneTab ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+          <div className="flex items-center gap-3 min-w-0">
+            {standaloneTab === 'profile' ? (
+              <UserAvatar src={user.avatarUrl} name={user.fullName} size="lg" />
+            ) : (
+              <button
+                type="button"
+                aria-label="Back to home"
+                onClick={() => navigate('/')}
+                className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-[#0D9488] shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <div className="min-w-0">
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+                {standaloneTab === 'profile' ? user.fullName : standaloneTitle}
+              </h1>
+              {standaloneSubtitle && (
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 truncate">
+                  {standaloneSubtitle}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {standaloneTab === 'listings' && (
+              <button
+                type="button"
+                onClick={() => navigate('/sell')}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 cursor-pointer"
+              >
+                + Post Ad
+              </button>
+            )}
+            {standaloneTab === 'profile' && (
+              <>
+                {user.role === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/admin')}
+                    className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[#0D9488]/50 text-[#0B3B8C] dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" /> Admin
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await logout();
+                    navigate('/');
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Sign Out
+                </button>
+              </>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          {browserNotifPermission === 'default' && (
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 sm:mb-8">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <UserAvatar src={user.avatarUrl} name={user.fullName} size="md" />
+            <div className="min-w-0">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white truncate">
+                {user.fullName}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 truncate">
+                {user.college} · {user.emailVerified ? 'Verified email' : 'Unverified email'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {browserNotifPermission === 'default' && (
+              <button
+                type="button"
+                onClick={() => void requestBrowserNotifications()}
+                className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-[#0D9488] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <BellRing className="w-3.5 h-3.5 text-[#0B3B8C] dark:text-teal-300" />
+                <span>Enable Message Alerts</span>
+              </button>
+            )}
+            {user.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => navigate('/admin')}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#0D9488]/50 text-[#0B3B8C] dark:text-teal-300 hover:bg-teal-50/80 dark:bg-teal-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" /> Admin Console
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void requestBrowserNotifications()}
-              className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-[#0D9488] inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => navigate('/sell')}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 cursor-pointer"
             >
-              <BellRing className="w-3.5 h-3.5 text-[#0B3B8C] dark:text-teal-300" />
-              <span>Enable Message Alerts</span>
+              New Listing
             </button>
-          )}
-          {user.role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => navigate('/admin')}
-              className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#0D9488]/50 text-[#0B3B8C] dark:text-teal-300 hover:bg-teal-50/80 dark:bg-teal-950/40 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4" /> Admin Console
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => navigate('/sell')}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 cursor-pointer"
-          >
-            New Listing
-          </button>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Original-style Account Quick Links (shown on /account) */}
+      {standaloneTab === 'profile' && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-5">
+          {[
+            { label: 'My Ads', icon: Package, to: '/my-ads', count: 0 },
+            { label: 'Chats', icon: MessageSquare, to: '/chats', count: unreadMessages },
+            { label: 'Wishlist', icon: Heart, to: '/wishlist', count: 0 },
+            { label: 'Notifications', icon: Bell, to: '/notifications', count: unreadNotifications },
+            { label: 'Settings', icon: Settings, to: '/settings', count: 0 },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => navigate(item.to)}
+                className="flex items-center justify-between gap-2 px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#0D9488]/60 text-left transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Icon className="w-4 h-4 text-[#0B3B8C] dark:text-teal-300 shrink-0" />
+                  <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
+                    {item.label}
+                  </span>
+                </span>
+                {item.count > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-teal-600 text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
+                    {item.count > 99 ? '99+' : item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Compact sub-tabs on standalone /my-ads for Active Ads / Sales / Purchases */}
+      {standaloneTab === 'listings' && (
+        <div className="flex items-center gap-2 mb-5 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'listings' as DashTab, label: 'My Listings', icon: Package },
+            { id: 'sales' as DashTab, label: 'My Sales', icon: Tag },
+            { id: 'purchases' as DashTab, label: 'My Purchases', icon: ShoppingBag },
+          ].map((sub) => {
+            const Icon = sub.icon;
+            const active = tab === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setTab(sub.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{sub.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {statusMsg && (
         <div className="mb-5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/80 dark:bg-teal-950/40 px-4 py-3 text-sm text-[#0B3B8C] dark:text-teal-200">
@@ -851,63 +1143,65 @@ export function DashboardPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
-        {/* Sidebar Navigation (scrollable pills on mobile, sticky rail on desktop) */}
-        <aside className="lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0 lg:sticky lg:top-20 lg:self-start">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setTab(item.id);
-                  setStatusMsg(null);
-                  setErrorMsg(null);
-                  if (item.id === 'messages') setMobileShowChat(false);
-                  navigate(`/dashboard?tab=${item.id}`, { replace: true });
-                }}
-                className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 lg:px-4 py-2.5 lg:py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'bg-accent font-semibold'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </span>
-                {item.count ? (
-                  <span
-                    className={`min-w-[20px] h-5 px-1.5 rounded-full font-mono text-[11px] font-bold flex items-center justify-center tabular-nums ${
-                      active
-                        ? 'bg-white dark:bg-slate-950 text-[#0B3B8C] dark:text-teal-300'
-                        : item.badgeTone === 'rose'
-                          ? 'bg-rose-500 text-white'
-                          : 'bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950'
-                    }`}
-                  >
-                    {item.count > 99 ? '99+' : item.count}
+        {/* Sidebar Navigation (only on classic /dashboard) */}
+        {!standaloneTab && (
+          <aside className="lg:col-span-3 flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0 lg:sticky lg:top-20 lg:self-start">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setTab(item.id);
+                    setStatusMsg(null);
+                    setErrorMsg(null);
+                    if (item.id === 'messages') setMobileShowChat(false);
+                    navigate(`/dashboard?tab=${item.id}`, { replace: true });
+                  }}
+                  className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 lg:px-4 py-2.5 lg:py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-accent font-semibold'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
                   </span>
-                ) : null}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={async () => {
-              await logout();
-              navigate('/');
-            }}
-            className="shrink-0 lg:w-full flex items-center gap-2 px-3.5 lg:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 cursor-pointer lg:mt-4"
-          >
-            <LogOut className="w-4 h-4" /> Sign Out
-          </button>
-        </aside>
+                  {item.count ? (
+                    <span
+                      className={`min-w-[20px] h-5 px-1.5 rounded-full font-mono text-[11px] font-bold flex items-center justify-center tabular-nums ${
+                        active
+                          ? 'bg-white dark:bg-slate-950 text-[#0B3B8C] dark:text-teal-300'
+                          : item.badgeTone === 'rose'
+                            ? 'bg-rose-500 text-white'
+                            : 'bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950'
+                      }`}
+                    >
+                      {item.count > 99 ? '99+' : item.count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+                navigate('/');
+              }}
+              className="shrink-0 lg:w-full flex items-center gap-2 px-3.5 lg:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/70 cursor-pointer lg:mt-4"
+            >
+              <LogOut className="w-4 h-4" /> Sign Out
+            </button>
+          </aside>
+        )}
 
         {/* Active Section */}
-        <section className="lg:col-span-9 min-w-0">
+        <section className={`${standaloneTab ? 'lg:col-span-12' : 'lg:col-span-9'} min-w-0`}>
           {tab === 'overview' && (
             <div className="space-y-6">
               {/* KPI Stat Cards */}
@@ -1340,8 +1634,9 @@ export function DashboardPage() {
                       ) : (
                         messages.map((m) => {
                           const mine = m.senderId === user.id;
+                          const isPending = m.id.startsWith('tmp_') || pendingMsgIds.includes(m.id);
                           const seenByOther =
-                            mine && m.readBy.some((id) => id !== user.id);
+                            mine && !isPending && m.readBy.some((id) => id !== user.id);
                           return (
                             <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                               <div
@@ -1349,22 +1644,27 @@ export function DashboardPage() {
                                   mine
                                     ? 'bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950'
                                     : 'bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
-                                }`}
+                                } ${isPending ? 'opacity-85' : ''}`}
                               >
                                 <p className="whitespace-pre-wrap break-words">{m.body}</p>
                                 <div
                                   className={`flex items-center gap-1 mt-1 text-[10px] ${
                                     mine
-                                      ? 'justify-end text-white/80 dark:text-slate-900/75'
+                                      ? 'justify-end text-white/85 dark:text-slate-950/75'
                                       : 'text-slate-600 dark:text-slate-400'
                                   }`}
                                 >
-                                  <span>{formatRelativeTime(m.createdAt)}</span>
+                                  <span>{isPending ? 'Sending' : formatRelativeTime(m.createdAt)}</span>
                                   {mine &&
-                                    (seenByOther ? (
-                                      <CheckCheck className="w-3.5 h-3.5 text-white dark:text-slate-950" aria-label="Read" />
+                                    (isPending ? (
+                                      <Clock className="w-3 h-3 opacity-80" aria-label="Sending" />
+                                    ) : seenByOther ? (
+                                      <span className="inline-flex items-center gap-0.5 text-sky-300 dark:text-[#0B3B8C] font-semibold">
+                                        <CheckCheck className="w-3.5 h-3.5" strokeWidth={2.4} aria-label="Seen" />
+                                        <span>Seen</span>
+                                      </span>
                                     ) : (
-                                      <Check className="w-3 h-3 opacity-70" aria-label="Sent" />
+                                      <Check className="w-3.5 h-3.5 opacity-80" aria-label="Sent" />
                                     ))}
                                 </div>
                               </div>
@@ -1397,15 +1697,15 @@ export function DashboardPage() {
                         <input
                           type="text"
                           value={messageDraft}
-                          disabled={sendingMsg}
                           maxLength={1500}
                           onChange={(e) => setMessageDraft(e.target.value)}
                           placeholder="Write a message..."
-                          className="flex-1 min-w-0 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none disabled:opacity-60"
+                          autoComplete="off"
+                          className="flex-1 min-w-0 rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0D9488] focus:outline-none"
                         />
                         <button
                           type="submit"
-                          disabled={sendingMsg || !messageDraft.trim()}
+                          disabled={!messageDraft.trim()}
                           aria-label="Send message"
                           className="px-4 py-2.5 rounded-xl bg-[#0B3B8C] dark:bg-teal-500 text-white dark:text-slate-950 font-semibold hover:bg-[#0D9488] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                         >

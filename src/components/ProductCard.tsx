@@ -53,10 +53,11 @@ export function ProductCard({ product, featuredLabel = false, onWishlistChange }
 
   return (
     <motion.article
-      whileHover={{ y: -3 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      whileHover={{ y: -4, scale: 1.018 }}
+      whileTap={{ y: -2, scale: 1.028 }}
+      transition={{ type: 'spring', stiffness: 520, damping: 28, mass: 0.6 }}
       onClick={() => navigate(`/products/${product.id}`)}
-      className="group flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] hover:shadow-[0_12px_28px_-12px_rgba(11,59,140,0.18)] hover:border-slate-300 dark:hover:border-slate-700 overflow-hidden cursor-pointer transition-all"
+      className="group flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] hover:border-slate-300 dark:hover:border-slate-700 overflow-hidden cursor-pointer transition-colors"
     >
       {/* 4:3 Image Frame */}
       <div className="relative aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800/80 overflow-hidden">
@@ -89,7 +90,7 @@ export function ProductCard({ product, featuredLabel = false, onWishlistChange }
           onClick={handleToggleWishlist}
           aria-pressed={favorited}
           aria-label={favorited ? 'Remove from wishlist' : 'Add to wishlist'}
-          className={`absolute top-2.5 right-2.5 w-10 h-10 rounded-full flex items-center justify-center border shadow-xs backdrop-blur-sm transition-colors cursor-pointer ${
+          className={`absolute top-2.5 right-2.5 w-10 h-10 rounded-full flex items-center justify-center border shadow-xs backdrop-blur-sm transition-colors cursor-pointer icon-pop-3d ${
             favorited
               ? 'bg-rose-50/95 dark:bg-rose-950/80 border-rose-200 dark:border-rose-700/70 text-rose-600 dark:text-rose-400'
               : 'bg-white/90 dark:bg-slate-900/85 border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400'

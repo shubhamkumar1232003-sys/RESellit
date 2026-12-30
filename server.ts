@@ -325,6 +325,7 @@ function markConversationMessagesRead(conv: ConversationRecord, readerId: string
       readAt: new Date().toISOString(),
     };
     pushWsEvent(otherId, 'message:read', readPayload);
+    pushWsEvent(otherId, 'conversation:updated', buildConversationSummary(conv, otherId));
     pushWsEvent(readerId, 'unread:updated', countUnreadForUser(readerId));
   }
   return updatedIds;
@@ -907,10 +908,69 @@ app.use('/api', (req, res, next) => {
   });
 });
 
+function toPublicSettings(s: typeof store.state.websiteSettings) {
+  const { managedCampuses: _m, removedCampuses: _r, ...publicFields } = s;
+  return {
+    ...publicFields,
+    importantLinks: (s.importantLinks || []).filter((l) => l && l.label !== '__resellit_campuses__'),
+  };
+}
+
+function buildCampusRegistry() {
+  const settings = store.state.websiteSettings;
+  const managedList = Array.isArray(settings.managedCampuses) ? settings.managedCampuses : [];
+  const removedList = Array.isArray(settings.removedCampuses) ? settings.removedCampuses : [];
+  const removedSet = new Set(removedList.map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const managedMap = new Map<string, string>();
+  for (const raw of managedList) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!managedMap.has(key)) managedMap.set(key, clean);
+  }
+
+  const counts = new Map<string, { name: string; count: number; fromListings: boolean }>();
+  for (const p of store.state.products) {
+    if (p.status !== 'active') continue;
+    const raw = (p.college || '').trim();
+    if (!raw) continue;
+    const key = raw.toLowerCase();
+    const existing = counts.get(key);
+    if (existing) existing.count += 1;
+    else counts.set(key, { name: raw, count: 1, fromListings: true });
+  }
+
+  // Merge admin-managed campuses (even when they have 0 listings)
+  for (const [key, displayName] of managedMap.entries()) {
+    const existing = counts.get(key);
+    if (existing) {
+      existing.name = displayName;
+    } else {
+      counts.set(key, { name: displayName, count: 0, fromListings: false });
+    }
+  }
+
+  const publicCampuses = Array.from(counts.entries())
+    .filter(([key]) => !removedSet.has(key))
+    .map(([, val]) => ({ name: val.name, count: val.count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  const adminCampuses = Array.from(counts.entries())
+    .map(([key, val]) => ({
+      name: val.name,
+      count: val.count,
+      source: managedMap.has(key) ? ('managed' as const) : ('listing' as const),
+      hidden: removedSet.has(key),
+    }))
+    .sort((a, b) => Number(a.hidden) - Number(b.hidden) || b.count - a.count || a.name.localeCompare(b.name));
+
+  return { publicCampuses, adminCampuses, totalVisible: publicCampuses.length };
+}
+
 // ---------- Public Site Config & CMS ----------
 app.get('/api/site/config', (_req, res) => {
   res.json({
-    settings: store.state.websiteSettings,
+    settings: toPublicSettings(store.state.websiteSettings),
     homepage: store.state.homepageContent,
     about: store.state.aboutContent,
     banners: store.state.siteBanners
@@ -941,28 +1001,18 @@ app.get('/api/categories', (_req, res) => {
 
 app.get('/api/marketplace/stats', (_req, res) => {
   const activeProducts = store.state.products.filter((p) => p.status === 'active');
-  const campuses = new Set(activeProducts.map((p) => p.college.toLowerCase().trim()));
+  const { totalVisible } = buildCampusRegistry();
   res.json({
     activeListings: activeProducts.length,
     registeredStudents: store.state.profiles.filter((p) => !p.suspended).length,
-    campuses: campuses.size,
+    campuses: totalVisible,
     demoListings: activeProducts.filter((p) => p.isDemo).length,
   });
 });
 
 app.get('/api/campuses', (_req, res) => {
-  const counts = new Map<string, { name: string; count: number }>();
-  for (const p of store.state.products) {
-    if (p.status !== 'active') continue;
-    const raw = (p.college || '').trim();
-    if (!raw) continue;
-    const key = raw.toLowerCase();
-    const existing = counts.get(key);
-    if (existing) existing.count += 1;
-    else counts.set(key, { name: raw, count: 1 });
-  }
-  const campuses = Array.from(counts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  res.json({ campuses });
+  const { publicCampuses } = buildCampusRegistry();
+  res.json({ campuses: publicCampuses });
 });
 
 app.get('/api/products', optionalAuth, (req: AuthRequest, res) => {
@@ -2558,18 +2608,9 @@ app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest
     readBy: [req.user!.id],
     createdAt: now,
   };
-  if (supabaseDbActive) {
-    try {
-      await pgInsertMessage(message);
-      conv.lastMessageAt = now;
-      await pgUpsertConversation(conv);
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send message.' });
-      return;
-    }
-  } else {
-    conv.lastMessageAt = now;
-  }
+
+  // Update in-memory state and broadcast immediately so chat delivery is sub-50ms instant
+  conv.lastMessageAt = now;
   store.state.messages.push(message);
   persistLocalIfFallback(true);
 
@@ -2579,15 +2620,22 @@ app.post('/api/conversations/:id/messages', requireAuth, async (req: AuthRequest
   pushWsEvent(recipientId, 'conversation:updated', buildConversationSummary(conv, recipientId));
   pushWsEvent(req.user!.id, 'conversation:updated', buildConversationSummary(conv, req.user!.id));
   pushWsEvent(recipientId, 'unread:updated', countUnreadForUser(recipientId));
+
+  res.status(201).json({ message: enriched });
+
+  // Persist to Supabase Postgres & send notification/push asynchronously in background
+  if (supabaseDbActive) {
+    void Promise.all([pgInsertMessage(message), pgUpsertConversation(conv)]).catch((err) => {
+      console.error('Background message persistence failed:', err instanceof Error ? err.message : err);
+    });
+  }
   createNotification({
     userId: recipientId,
     type: 'message',
     title: `Message from ${req.user!.fullName}`,
     body: body.slice(0, 100),
-    linkPath: `/dashboard?tab=messages&conv=${conv.id}`,
+    linkPath: `/chats?conv=${conv.id}`,
   });
-
-  res.status(201).json({ message: enriched });
 });
 
 // ---------- Notifications ----------
@@ -3310,7 +3358,7 @@ app.put('/api/admin/cms/settings', requireAdmin, async (req: AuthRequest, res) =
         label: String(l?.label || '').trim().slice(0, 50),
         url: sanitizeSafeLink(String(l?.url || '/')),
       }))
-      .filter((l: { label: string }) => l.label.length > 0);
+      .filter((l: { label: string }) => l.label.length > 0 && l.label !== '__resellit_campuses__');
   }
   s.updatedAt = new Date().toISOString();
   if (supabaseDbActive) {
@@ -3323,7 +3371,110 @@ app.put('/api/admin/cms/settings', requireAdmin, async (req: AuthRequest, res) =
   }
   logAdminActivity(req.user!, 'SETTINGS_UPDATED', 'website_settings', 'singleton', `Currency: ${s.defaultCurrency}, Theme: ${s.themeMode}`);
   persistLocalIfFallback(true);
-  res.json({ settings: s });
+  res.json({ settings: toPublicSettings(s) });
+});
+
+// Admin Campus / College Management
+const campusNameSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Campus name must be at least 2 characters.')
+    .max(120, 'Campus name must be under 120 characters.'),
+});
+
+app.get('/api/admin/campuses', requireAdmin, (_req: AuthRequest, res) => {
+  const { adminCampuses, totalVisible } = buildCampusRegistry();
+  res.json({ campuses: adminCampuses, totalVisible });
+});
+
+app.post('/api/admin/campuses', requireAdmin, async (req: AuthRequest, res) => {
+  const parsed = campusNameSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid campus name.' });
+    return;
+  }
+  const clean = parsed.data.name.replace(/\s+/g, ' ');
+  const key = clean.toLowerCase();
+  const s = store.state.websiteSettings;
+  const prevManaged = Array.isArray(s.managedCampuses) ? [...s.managedCampuses] : [];
+  const prevRemoved = Array.isArray(s.removedCampuses) ? [...s.removedCampuses] : [];
+
+  const wasRemoved = prevRemoved.some((n) => n.trim().toLowerCase() === key);
+  const alreadyManaged = prevManaged.some((n) => n.trim().toLowerCase() === key);
+  if (alreadyManaged && !wasRemoved) {
+    res.status(409).json({ error: `"${clean}" is already in the campus list.` });
+    return;
+  }
+
+  s.removedCampuses = prevRemoved.filter((n) => n.trim().toLowerCase() !== key);
+  if (!alreadyManaged) {
+    s.managedCampuses = [...prevManaged, clean];
+  } else {
+    s.managedCampuses = prevManaged.map((n) => (n.trim().toLowerCase() === key ? clean : n));
+  }
+  s.updatedAt = new Date().toISOString();
+
+  if (supabaseDbActive) {
+    try {
+      await pgSaveSettings(s);
+    } catch (err) {
+      s.managedCampuses = prevManaged;
+      s.removedCampuses = prevRemoved;
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save campus.' });
+      return;
+    }
+  }
+  logAdminActivity(req.user!, wasRemoved ? 'CAMPUS_RESTORED' : 'CAMPUS_ADDED', 'campus', clean, clean);
+  persistLocalIfFallback(true);
+  const { adminCampuses, totalVisible } = buildCampusRegistry();
+  res.status(wasRemoved ? 200 : 201).json({ campuses: adminCampuses, totalVisible });
+});
+
+app.delete('/api/admin/campuses', requireAdmin, async (req: AuthRequest, res) => {
+  const rawName =
+    typeof req.body?.name === 'string'
+      ? req.body.name
+      : typeof req.query['name'] === 'string'
+        ? req.query['name']
+        : '';
+  const clean = rawName.trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    res.status(400).json({ error: 'Campus name is required.' });
+    return;
+  }
+  const key = clean.toLowerCase();
+  const s = store.state.websiteSettings;
+  const prevManaged = Array.isArray(s.managedCampuses) ? [...s.managedCampuses] : [];
+  const prevRemoved = Array.isArray(s.removedCampuses) ? [...s.removedCampuses] : [];
+
+  const hasActiveListings = store.state.products.some(
+    (p) => p.status === 'active' && (p.college || '').trim().toLowerCase() === key,
+  );
+  s.managedCampuses = prevManaged.filter((n) => n.trim().toLowerCase() !== key);
+  if (hasActiveListings) {
+    if (!prevRemoved.some((n) => n.trim().toLowerCase() === key)) {
+      s.removedCampuses = [...prevRemoved, clean];
+    }
+  } else {
+    s.removedCampuses = prevRemoved.filter((n) => n.trim().toLowerCase() !== key);
+  }
+  s.updatedAt = new Date().toISOString();
+
+  if (supabaseDbActive) {
+    try {
+      await pgSaveSettings(s);
+    } catch (err) {
+      s.managedCampuses = prevManaged;
+      s.removedCampuses = prevRemoved;
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to remove campus.' });
+      return;
+    }
+  }
+  logAdminActivity(req.user!, 'CAMPUS_REMOVED', 'campus', clean, hasActiveListings ? 'Hidden from selector' : 'Deleted');
+  persistLocalIfFallback(true);
+  const { adminCampuses, totalVisible } = buildCampusRegistry();
+  res.json({ campuses: adminCampuses, totalVisible });
 });
 
 // Homepage CMS
@@ -3748,6 +3899,20 @@ wss.on('connection', (ws, req) => {
     }
   });
 });
+
+// Keep mobile WebSocket connections alive so incoming chats & seen ticks never stall
+const wsHeartbeat = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.ping();
+      } catch {
+        // Ignore terminated sockets
+      }
+    }
+  }
+}, 25_000);
+wss.on('close', () => clearInterval(wsHeartbeat));
 
 async function startServer(): Promise<void> {
   if (isSupabaseServerConfigured()) {

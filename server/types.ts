@@ -180,6 +180,8 @@ export interface WebsiteSettingsRecord {
   socialTwitter: string;
   socialInstagram: string;
   importantLinks: WebsiteLink[];
+  managedCampuses?: string[];
+  removedCampuses?: string[];
   updatedAt: string;
 }
 

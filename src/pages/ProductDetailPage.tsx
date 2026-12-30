@@ -102,7 +102,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
       });
       setContactOpen(false);
       setContactError(null);
-      navigate(`/dashboard?tab=messages&conv=${res.conversation.id}`);
+      navigate(`/chats?conv=${res.conversation.id}`);
     } catch (err) {
       setContactError(err instanceof Error ? err.message : 'Could not start conversation. Please try again.');
     } finally {
