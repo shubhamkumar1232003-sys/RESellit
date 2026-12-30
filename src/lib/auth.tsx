@@ -144,7 +144,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const n = new Notification(title, {
           body,
           tag: tag || title,
-          icon: '/favicon.ico',
+          icon: '/icons/icon-192x192.png',
+          badge: '/icons/icon-96x96.png',
         });
         n.onclick = () => {
           window.focus();
@@ -289,6 +290,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    try {
+      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager?.getSubscription();
+        if (sub) {
+          await apiRequest('/api/push/unsubscribe', {
+            method: 'POST',
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          }).catch(() => {});
+          await sub.unsubscribe().catch(() => {});
+        }
+      }
+    } catch {
+      // Proceed with logout even if push cleanup fails
+    }
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {

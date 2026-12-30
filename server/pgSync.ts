@@ -14,6 +14,7 @@ import type {
   NotificationRecord,
   ProductRecord,
   ProfileRecord,
+  PushSubscriptionRecord,
   ReportRecord,
   SiteBannerRecord,
   WebsiteSettingsRecord,
@@ -366,6 +367,27 @@ export async function hydrateDatabaseFromSupabase(state: DatabaseSchema): Promis
     adminUserId: firstAdmin ? firstAdmin.userId : null,
     claimedAt: firstAdmin ? firstAdmin.createdAt : null,
   };
+
+  // Hydrate optional push_subscriptions table safely (does not break if migration 003 isn't run yet)
+  try {
+    const pushRes = await sb.from('push_subscriptions').select('*');
+    if (!pushRes.error && Array.isArray(pushRes.data)) {
+      state.pushSubscriptions = pushRes.data.map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        userId: String(row.user_id),
+        endpoint: String(row.endpoint),
+        p256dh: String(row.p256dh),
+        auth: String(row.auth),
+        userAgent: String(row.user_agent || ''),
+        createdAt: String(row.created_at || new Date().toISOString()),
+        updatedAt: String(row.updated_at || new Date().toISOString()),
+      }));
+    } else {
+      state.pushSubscriptions = [];
+    }
+  } catch {
+    state.pushSubscriptions = [];
+  }
 
   console.log(
     `Supabase hydrated: ${state.profiles.length} profiles, ${adminRoles.length} admins, ${state.products.length} products, ${state.categories.length} categories.`,
@@ -744,4 +766,48 @@ export async function pgInsertAdminLog(entry: AdminActivityLogRecord): Promise<v
     error = retry.error;
   }
   if (error) console.error('Admin log insert failed:', error.message);
+}
+
+export async function pgUpsertPushSubscription(sub: PushSubscriptionRecord): Promise<void> {
+  const sb = getSupabaseAdmin();
+  if (!sb) return;
+  try {
+    const { error } = await sb.from('push_subscriptions').upsert(
+      {
+        id: sub.id,
+        user_id: sub.userId,
+        endpoint: sub.endpoint,
+        p256dh: sub.p256dh,
+        auth: sub.auth,
+        user_agent: sub.userAgent,
+        updated_at: sub.updatedAt,
+      },
+      { onConflict: 'endpoint' },
+    );
+    if (error && error.code !== '42P01' && error.code !== 'PGRST205') {
+      console.warn('Push subscription upsert skipped:', error.message);
+    }
+  } catch {
+    // Table may not exist yet before migration 003
+  }
+}
+
+export async function pgDeletePushSubscriptionByEndpoint(
+  endpoint: string,
+  userId?: string,
+): Promise<void> {
+  const sb = getSupabaseAdmin();
+  if (!sb) return;
+  try {
+    let query = sb.from('push_subscriptions').delete().eq('endpoint', endpoint);
+    if (userId) {
+      query = query.eq('user_id', userId);
+    }
+    const { error } = await query;
+    if (error && error.code !== '42P01' && error.code !== 'PGRST205') {
+      console.warn('Push subscription delete skipped:', error.message);
+    }
+  } catch {
+    // Table may not exist yet before migration 003
+  }
 }

@@ -26,8 +26,10 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { ProductCard } from '../components/ProductCard';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { apiRequest, formatCurrency, formatRelativeTime, uploadImageFile } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { usePWA } from '../lib/pwa';
 import { useRouter } from '../lib/router';
 import type {
   Conversation,
@@ -114,6 +116,17 @@ export function DashboardPage() {
     refreshProfile,
     subscribeRealtime,
   } = useAuth();
+  const {
+    pushSupported,
+    pushConfigured,
+    pushSubscribed,
+    pushBusy,
+    pushError,
+    pushStatusMessage,
+    subscribeToPush,
+    unsubscribeFromPush,
+    sendTestPush,
+  } = usePWA();
   const { search, navigate } = useRouter();
   const params = new URLSearchParams(search);
   const rawTab = params.get('tab') as DashTab | null;
@@ -1966,6 +1979,72 @@ export function DashboardPage() {
                   )}
                 </div>
               </div>
+
+              {/* Background Web Push Notifications (PWA) */}
+              <div className="rounded-xl bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Background Push Notifications (App)
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Receive encrypted message and listing alerts even when RESellit is closed or
+                      running in the background.
+                    </p>
+                  </div>
+                  {!pushSupported ? (
+                    <span className="text-[11px] text-slate-500 shrink-0">Not supported</span>
+                  ) : !pushConfigured ? (
+                    <span className="text-[11px] text-amber-700 dark:text-amber-300 shrink-0">
+                      VAPID setup pending
+                    </span>
+                  ) : pushSubscribed ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void sendTestPush()}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        Send Test
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void unsubscribeFromPush()}
+                        className="px-3 py-1.5 rounded-lg border border-rose-500/40 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer"
+                      >
+                        Disable
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void subscribeToPush()}
+                      className="px-3 py-1.5 rounded-lg bg-[#B8FF2C] text-[#090D16] hover:bg-[#C8FF59] text-xs font-semibold shrink-0 disabled:opacity-50 cursor-pointer"
+                    >
+                      {pushBusy ? 'Enabling...' : 'Enable Push'}
+                    </button>
+                  )}
+                </div>
+                {pushError && (
+                  <p className="text-xs text-rose-700 dark:text-rose-300">{pushError}</p>
+                )}
+                {pushStatusMessage && (
+                  <p className="text-xs text-lime-700 dark:text-[#B8FF2C]">{pushStatusMessage}</p>
+                )}
+                {!pushConfigured && pushSupported && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    To activate background Web Push, set <code>VAPID_PUBLIC_KEY</code> and{' '}
+                    <code>VAPID_PRIVATE_KEY</code> in your server environment (in-app and browser
+                    alerts already work live while the site is open).
+                  </p>
+                )}
+              </div>
+
+              {/* Install RESellit App (PWA) */}
+              <PWAInstallButton variant="card" />
 
               <div className="space-y-1 text-sm text-slate-700 dark:text-slate-300">
                 <p>Account Email: {user.email}</p>

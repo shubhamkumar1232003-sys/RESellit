@@ -3,6 +3,8 @@ import { Menu, X, LogOut, LayoutDashboard, ShieldCheck, Bell, MessageSquare } fr
 import { useAuth } from '../lib/auth';
 import { useRouter } from '../lib/router';
 import { useSiteConfig } from '../lib/siteConfig';
+import { PWAChrome } from './PWAChrome';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type HomeSection = 'home' | 'categories' | 'how-it-works';
 
@@ -219,6 +221,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 </button>
               </div>
             )}
+            <PWAInstallButton variant="header" className="hidden lg:inline-flex" />
           </div>
 
           <button
@@ -335,6 +338,7 @@ export function Layout({ children }: { children: ReactNode }) {
               >
                 Sell Now
               </button>
+              <PWAInstallButton variant="menu" />
             </div>
           </div>
         )}
@@ -542,6 +546,8 @@ export function Layout({ children }: { children: ReactNode }) {
           ))}
         </div>
       )}
+
+      <PWAChrome />
     </div>
   );
 }

@@ -502,6 +502,7 @@ function buildInitialSeed(): DatabaseSchema {
     conversations: [],
     messages: [],
     notifications: [],
+    pushSubscriptions: [],
     reports: [],
     websiteSettings: defaultWebsiteSettings(),
     homepageContent: defaultHomepageContent(),
@@ -617,6 +618,7 @@ class JsonDatabase {
       conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      pushSubscriptions: Array.isArray(parsed.pushSubscriptions) ? parsed.pushSubscriptions : [],
       reports,
       websiteSettings: parsed.websiteSettings
         ? { ...defaultWebsiteSettings(), ...parsed.websiteSettings }

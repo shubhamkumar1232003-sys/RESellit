@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import { Layout } from './components/Layout';
 import { AuthProvider } from './lib/auth';
+import { PWAProvider } from './lib/pwa';
 import { RouterProvider, useRouter } from './lib/router';
 import { SiteConfigProvider } from './lib/siteConfig';
 import { AuthPage } from './pages/AuthPage';
@@ -168,9 +169,11 @@ export default function App() {
   return (
     <SiteConfigProvider>
       <RouterProvider>
-        <AuthProvider>
-          <AppRoutes />
-        </AuthProvider>
+        <PWAProvider>
+          <AuthProvider>
+            <AppRoutes />
+          </AuthProvider>
+        </PWAProvider>
       </RouterProvider>
     </SiteConfigProvider>
   );

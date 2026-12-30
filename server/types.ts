@@ -327,6 +327,17 @@ export interface AdminClaimState {
   claimedAt: string | null;
 }
 
+export interface PushSubscriptionRecord {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DatabaseSchema {
   profiles: ProfileRecord[];
   adminRoles: AdminRoleRecord[];
@@ -336,6 +347,7 @@ export interface DatabaseSchema {
   conversations: ConversationRecord[];
   messages: MessageRecord[];
   notifications: NotificationRecord[];
+  pushSubscriptions: PushSubscriptionRecord[];
   reports: ReportRecord[];
   websiteSettings: WebsiteSettingsRecord;
   homepageContent: HomepageContentRecord;

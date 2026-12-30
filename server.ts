@@ -42,6 +42,7 @@ import {
   pgInsertMessage,
   pgInsertNotification,
   pgMarkAllNotificationsRead,
+  pgDeletePushSubscriptionByEndpoint,
   pgMarkNotificationRead,
   pgRemoveFavorite,
   pgSaveAbout,
@@ -55,8 +56,14 @@ import {
   pgUpsertFaq,
   pgUpsertProduct,
   pgUpsertProfile,
+  pgUpsertPushSubscription,
   pgUpsertReport,
 } from './server/pgSync.ts';
+import {
+  getVapidPublicKey,
+  isWebPushConfigured,
+  sendWebPushToSubscriptions,
+} from './server/push.ts';
 import { createId, store, toPublicProfile, toSelfProfile, UPLOADS_DIR } from './server/store.ts';
 import {
   checkSupabaseReadiness,
@@ -73,6 +80,7 @@ import type {
   ProductCondition,
   ProductRecord,
   ProfileRecord,
+  PushSubscriptionRecord,
 } from './server/types.ts';
 
 const PORT = Number(process.env['PORT'] || 3000);
@@ -322,6 +330,42 @@ function markConversationMessagesRead(conv: ConversationRecord, readerId: string
   return updatedIds;
 }
 
+function removeExpiredPushEndpoint(endpoint: string): void {
+  const before = store.state.pushSubscriptions.length;
+  store.state.pushSubscriptions = store.state.pushSubscriptions.filter(
+    (s) => s.endpoint !== endpoint,
+  );
+  if (store.state.pushSubscriptions.length !== before) {
+    if (supabaseDbActive) {
+      void pgDeletePushSubscriptionByEndpoint(endpoint);
+    } else {
+      store.commit();
+    }
+  }
+}
+
+function dispatchWebPushForUser(params: {
+  userId: string;
+  title: string;
+  body: string;
+  linkPath: string;
+  tag?: string;
+}): void {
+  if (!isWebPushConfigured()) return;
+  const subs = store.state.pushSubscriptions.filter((s) => s.userId === params.userId);
+  if (subs.length === 0) return;
+  void sendWebPushToSubscriptions(
+    subs,
+    {
+      title: params.title,
+      body: params.body,
+      url: params.linkPath || '/dashboard?tab=notifications',
+      tag: params.tag || 'resellit-alert',
+    },
+    removeExpiredPushEndpoint,
+  );
+}
+
 function createNotification(params: {
   userId: string;
   type: NotificationRecord['type'];
@@ -346,6 +390,14 @@ function createNotification(params: {
     store.commit();
   }
   pushWsEvent(params.userId, 'notification:created', notification);
+  // Deliver encrypted Web Push to recipient's subscribed PWA devices (never sender)
+  dispatchWebPushForUser({
+    userId: params.userId,
+    title: params.title,
+    body: params.body,
+    linkPath: params.linkPath,
+    tag: params.type === 'message' ? `msg-${params.linkPath}` : `ntf-${notification.type}`,
+  });
   return notification;
 }
 
@@ -2521,6 +2573,123 @@ app.delete('/api/notifications/:id', requireAuth, (req: AuthRequest, res) => {
   res.json({ ok: true, ...countUnreadForUser(req.user!.id) });
 });
 
+// ---------- Web Push Subscriptions (PWA) ----------
+const pushSubscribeSchema = z.object({
+  endpoint: z
+    .string()
+    .url()
+    .max(2048)
+    .refine((v) => v.startsWith('https://'), 'Push endpoint must use HTTPS.'),
+  keys: z.object({
+    p256dh: z.string().min(16).max(512),
+    auth: z.string().min(8).max(256),
+  }),
+});
+
+app.get('/api/push/config', (_req, res) => {
+  res.json({
+    configured: isWebPushConfigured(),
+    publicKey: getVapidPublicKey(),
+  });
+});
+
+app.get('/api/push/status', requireAuth, (req: AuthRequest, res) => {
+  const subs = store.state.pushSubscriptions.filter((s) => s.userId === req.user!.id);
+  res.json({
+    configured: isWebPushConfigured(),
+    subscribedCount: subs.length,
+    endpoints: subs.map((s) => s.endpoint),
+  });
+});
+
+app.post('/api/push/subscribe', requireAuth, (req: AuthRequest, res) => {
+  if (!isWebPushConfigured()) {
+    res.status(503).json({
+      error: 'Web Push keys (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY) are not configured on the server yet.',
+    });
+    return;
+  }
+  const parsed = pushSubscribeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid push subscription.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 240);
+  const existing = store.state.pushSubscriptions.find(
+    (s) => s.endpoint === parsed.data.endpoint,
+  );
+  let record: PushSubscriptionRecord;
+  if (existing) {
+    existing.userId = req.user!.id;
+    existing.p256dh = parsed.data.keys.p256dh;
+    existing.auth = parsed.data.keys.auth;
+    existing.userAgent = userAgent;
+    existing.updatedAt = now;
+    record = existing;
+  } else {
+    record = {
+      id: newRecordId('psh'),
+      userId: req.user!.id,
+      endpoint: parsed.data.endpoint,
+      p256dh: parsed.data.keys.p256dh,
+      auth: parsed.data.keys.auth,
+      userAgent,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.state.pushSubscriptions.push(record);
+  }
+  if (supabaseDbActive) {
+    void pgUpsertPushSubscription(record);
+  } else {
+    store.commit();
+  }
+  res.status(201).json({ ok: true, id: record.id });
+});
+
+app.post('/api/push/unsubscribe', requireAuth, (req: AuthRequest, res) => {
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+  if (!endpoint) {
+    res.status(400).json({ error: 'Endpoint is required.' });
+    return;
+  }
+  store.state.pushSubscriptions = store.state.pushSubscriptions.filter(
+    (s) => !(s.endpoint === endpoint && s.userId === req.user!.id),
+  );
+  if (supabaseDbActive) {
+    void pgDeletePushSubscriptionByEndpoint(endpoint, req.user!.id);
+  } else {
+    store.commit();
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/push/test', requireAuth, rateLimit('push_test', 5, 60_000), async (req: AuthRequest, res) => {
+  if (!isWebPushConfigured()) {
+    res.status(503).json({
+      error: 'Web Push keys (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY) are not configured on the server yet.',
+    });
+    return;
+  }
+  const subs = store.state.pushSubscriptions.filter((s) => s.userId === req.user!.id);
+  if (subs.length === 0) {
+    res.status(400).json({ error: 'No subscribed device found for your account.' });
+    return;
+  }
+  const result = await sendWebPushToSubscriptions(
+    subs,
+    {
+      title: 'RESellit Push Active',
+      body: 'Background message and listing notifications are working on this device.',
+      url: '/dashboard?tab=settings',
+      tag: 'resellit-push-test',
+    },
+    removeExpiredPushEndpoint,
+  );
+  res.json({ ok: true, ...result });
+});
+
 // ---------- Reports & Contact ----------
 app.post('/api/reports', requireAuth, async (req: AuthRequest, res) => {
   const parsed = reportCreateSchema.safeParse(req.body);
@@ -3500,13 +3669,38 @@ async function startServer(): Promise<void> {
     console.warn('[DB] Running in local development mode (Supabase env vars not set).');
   }
 
+  // Ensure service worker never gets aggressively cached and manifest serves with standard MIME type
+  app.use((req, res, next) => {
+    if (req.path === '/sw.js') {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    } else if (req.path === '/manifest.webmanifest') {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+    next();
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Service-Worker-Allowed', '/');
+          } else if (filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
