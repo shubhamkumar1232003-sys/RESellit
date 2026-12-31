@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { apiRequest, getApiToken, setApiToken } from './api';
+import { ApiError, apiRequest, getApiToken, setApiToken } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
 import type {
   Conversation,
@@ -228,16 +228,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: SelfUser;
         unreadNotifications: number;
         unreadMessages: number;
+        token?: string;
       }>('/api/auth/me');
+      if (data.token) {
+        setApiToken(data.token);
+        setToken(data.token);
+      }
       setUser(data.user);
       setUnreadNotifications(data.unreadNotifications);
       setUnreadMessages(data.unreadMessages);
-    } catch {
-      setApiToken(null);
-      setToken(null);
-      setUser(null);
-      setUnreadNotifications(0);
-      setUnreadMessages(0);
+    } catch (err) {
+      // Only log out when server explicitly rejects credentials (401/403), never on transient network blips
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setApiToken(null);
+        setToken(null);
+        setUser(null);
+        setUnreadNotifications(0);
+        setUnreadMessages(0);
+      }
     }
   }, []);
 
@@ -250,18 +258,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user: SelfUser;
           unreadNotifications: number;
           unreadMessages: number;
+          token?: string;
         }>('/api/auth/me');
         if (!active) return;
+        if (data.token) {
+          setApiToken(data.token);
+          setToken(data.token);
+        }
         setUser(data.user);
         setUnreadNotifications(data.unreadNotifications);
         setUnreadMessages(data.unreadMessages);
-      } catch {
+      } catch (err) {
         if (!active) return;
-        setApiToken(null);
-        setToken(null);
-        setUser(null);
-        setUnreadNotifications(0);
-        setUnreadMessages(0);
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setApiToken(null);
+          setToken(null);
+          setUser(null);
+          setUnreadNotifications(0);
+          setUnreadMessages(0);
+        }
       } finally {
         if (active) setAuthLoading(false);
       }

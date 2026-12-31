@@ -93,7 +93,94 @@ let supabaseActivationPromise: Promise<boolean> | null = null;
 // Short-lived cache for verified Supabase Auth JWTs (tokenHash -> userId)
 const verifiedJwtCache = new Map<string, { userId: string; expiresAt: number }>();
 
+// Revocation tracking for explicitly logged-out tokens & password-reset/suspended users
+const revokedTokenHashes = new Map<string, number>(); // tokenHash -> expMs
+const userRevokedBeforeMs = new Map<string, number>(); // userId -> epochMs
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
+let ephemeralSessionSecret: Buffer | null = null;
+
+function getSessionSigningKey(): Buffer {
+  const seed =
+    process.env['SESSION_SECRET']?.trim() ||
+    process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim() ||
+    process.env['ADMIN_PASSCODE']?.trim() ||
+    '';
+  if (seed) {
+    return crypto.createHash('sha256').update(`resellit:session:v1:${seed}`).digest();
+  }
+  if (!ephemeralSessionSecret) {
+    ephemeralSessionSecret = crypto.randomBytes(32);
+  }
+  return ephemeralSessionSecret;
+}
+
+function issueSignedSessionToken(userId: string): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    uid: userId,
+    iat: nowSec,
+    exp: nowSec + SESSION_MAX_AGE_SECONDS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(payloadB64)
+    .digest('base64url');
+  return `rs1.${payloadB64}.${sigB64}`;
+}
+
+function verifySignedSessionToken(
+  rawToken: string,
+): { uid: string; iat: number; exp: number } | null {
+  if (!rawToken.startsWith('rs1.')) return null;
+  const parts = rawToken.split('.');
+  if (parts.length !== 3) return null;
+  const [, payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(payloadB64)
+    .digest();
+  let actualSig: Buffer;
+  try {
+    actualSig = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return null;
+  }
+  if (actualSig.length !== expectedSig.length) return null;
+  if (!crypto.timingSafeEqual(actualSig, expectedSig)) return null;
+
+  let parsed: { uid?: unknown; iat?: unknown; exp?: unknown };
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (
+    typeof parsed.uid !== 'string' ||
+    typeof parsed.iat !== 'number' ||
+    typeof parsed.exp !== 'number'
+  ) {
+    return null;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (parsed.exp <= nowSec) return null;
+
+  const tokenHash = hashStableToken(rawToken);
+  const revokedExp = revokedTokenHashes.get(tokenHash);
+  if (revokedExp !== undefined) {
+    if (revokedExp <= Date.now()) revokedTokenHashes.delete(tokenHash);
+    else return null;
+  }
+  const revokedBefore = userRevokedBeforeMs.get(parsed.uid);
+  if (revokedBefore !== undefined && parsed.iat * 1000 < revokedBefore) {
+    return null;
+  }
+  return { uid: parsed.uid, iat: parsed.iat, exp: parsed.exp };
+}
+
 function evictJwtCacheForUser(userId: string): void {
+  userRevokedBeforeMs.set(userId, Date.now());
   for (const [k, v] of verifiedJwtCache.entries()) {
     if (v.userId === userId) verifiedJwtCache.delete(k);
   }
@@ -408,6 +495,18 @@ async function getAuthenticatedUserFromToken(
   if (!rawToken) return null;
   const tokenHash = hashStableToken(rawToken);
 
+  // 1) Primary: 30-day HMAC-SHA256 signed session token (never expires after 1 hour, survives restarts)
+  if (rawToken.startsWith('rs1.')) {
+    const verified = verifySignedSessionToken(rawToken);
+    if (!verified) return null;
+    const user =
+      store.state.profiles.find((p) => p.id === verified.uid) ||
+      (supabaseDbActive ? await fetchProfileFromSupabase(verified.uid) : null);
+    if (!user || user.suspended) return null;
+    return { user, tokenHash };
+  }
+
+  // 2) Compatibility: accept active Supabase Auth JWTs (upgraded to 30-day rs1 cookie on /api/auth/me)
   if (supabaseDbActive) {
     const cached = verifiedJwtCache.get(tokenHash);
     if (cached && cached.expiresAt > Date.now()) {
@@ -433,9 +532,10 @@ async function getAuthenticatedUserFromToken(
         return { user, tokenHash };
       }
     }
-    // Fall through to check local session store (e.g., ADMIN_PASSCODE unlock session)
+    // Fall through to check local session store (e.g., legacy ADMIN_PASSCODE unlock session)
   }
 
+  // 3) Fallback: opaque session records (local JSON mode or legacy admin tokens)
   const session = store.state.sessions.find((s) => s.tokenHash === tokenHash);
   if (!session) return null;
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
@@ -449,7 +549,6 @@ async function getAuthenticatedUserFromToken(
 }
 
 const SESSION_COOKIE_NAME = 'resellit_session';
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 function parseCookieHeader(cookieHeader?: string): Record<string, string> {
   const result: Record<string, string> = {};
@@ -1294,33 +1393,8 @@ app.post('/api/auth/register', rateLimit('register', 12, 60_000), async (req, re
       linkPath: '/dashboard?tab=profile',
     });
 
-    let sessionToken: string | null = null;
-    if (supabaseDbActive) {
-      const anon = createAnonSupabaseClient();
-      if (anon) {
-        const { data: signedIn } = await anon.auth.signInWithPassword({
-          email,
-          password: parsed.data.password,
-        });
-        if (signedIn?.session?.access_token) {
-          sessionToken = signedIn.session.access_token;
-          verifiedJwtCache.set(hashStableToken(sessionToken), {
-            userId: user.id,
-            expiresAt: Date.now() + 60_000,
-          });
-          setSessionCookie(req, res, sessionToken);
-        }
-      }
-    } else {
-      sessionToken = generateOpaqueToken();
-      store.state.sessions.push({
-        tokenHash: hashStableToken(sessionToken),
-        userId: user.id,
-        expiresAt: sessionExpiryIso(),
-        createdAt: now,
-      });
-      setSessionCookie(req, res, sessionToken);
-    }
+    const sessionToken = issueSignedSessionToken(user.id);
+    setSessionCookie(req, res, sessionToken);
 
     persistLocalIfFallback(true);
     res.status(201).json({
@@ -1410,13 +1484,8 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), async (req, res) => 
       res.status(403).json({ error: 'This account has been suspended by moderation.' });
       return;
     }
-    // Note: Keep user.emailVerified accurate on the profile (unverified badge until real OTP/Google).
-    // Do not lock out valid password accounts when email OTP delivery is unavailable.
-    const sessionToken = data.session.access_token;
-    verifiedJwtCache.set(hashStableToken(sessionToken), {
-      userId: user.id,
-      expiresAt: Date.now() + 60_000,
-    });
+    // Issue a long-lived 30-day HMAC-signed HttpOnly session cookie (avoids Supabase's 1-hour JWT auto-logout).
+    const sessionToken = issueSignedSessionToken(user.id);
     setSessionCookie(req, res, sessionToken);
     res.json({ token: sessionToken, user: toSelfProfile(user) });
     return;
@@ -1433,14 +1502,7 @@ app.post('/api/auth/login', rateLimit('login', 20, 60_000), async (req, res) => 
   }
   // Keep emailVerified false until actually verified via OTP without blocking valid password login.
 
-  const sessionToken = generateOpaqueToken();
-  store.state.sessions.push({
-    tokenHash: hashStableToken(sessionToken),
-    userId: user.id,
-    expiresAt: sessionExpiryIso(),
-    createdAt: new Date().toISOString(),
-  });
-  persistLocalIfFallback(true);
+  const sessionToken = issueSignedSessionToken(user.id);
   setSessionCookie(req, res, sessionToken);
 
   res.json({ token: sessionToken, user: toSelfProfile(user) });
@@ -1520,12 +1582,9 @@ app.post('/api/auth/oauth/exchange', rateLimit('oauth_exchange', 20, 60_000), as
     return;
   }
 
-  verifiedJwtCache.set(hashStableToken(accessToken), {
-    userId: user.id,
-    expiresAt: Date.now() + 60_000,
-  });
-  setSessionCookie(req, res, accessToken);
-  res.json({ token: accessToken, user: toSelfProfile(user) });
+  const sessionToken = issueSignedSessionToken(user.id);
+  setSessionCookie(req, res, sessionToken);
+  res.json({ token: sessionToken, user: toSelfProfile(user) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -1537,6 +1596,7 @@ app.post('/api/auth/logout', (req, res) => {
   if (token) {
     const tokenHash = hashStableToken(token);
     verifiedJwtCache.delete(tokenHash);
+    revokedTokenHashes.set(tokenHash, Date.now() + SESSION_MAX_AGE_SECONDS * 1000);
     store.state.sessions = store.state.sessions.filter((s) => s.tokenHash !== tokenHash);
     persistLocalIfFallback(true);
   }
@@ -1545,11 +1605,27 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+  const { token } = extractAuthToken(req);
+  // Sliding refresh: smoothly upgrade legacy 1-hour Supabase JWTs or refresh tokens past halfway to 30 days
+  let refreshedToken: string | undefined;
+  const shouldUpgradeOrRefresh = (() => {
+    if (!token || !token.startsWith('rs1.')) return true;
+    const verified = verifySignedSessionToken(token);
+    if (!verified) return false;
+    const remainingSec = verified.exp - Math.floor(Date.now() / 1000);
+    return remainingSec < SESSION_MAX_AGE_SECONDS / 2;
+  })();
+  if (shouldUpgradeOrRefresh) {
+    refreshedToken = issueSignedSessionToken(req.user!.id);
+    setSessionCookie(req, res, refreshedToken);
+  }
+
   const { unreadNotifications, unreadMessages } = countUnreadForUser(req.user!.id);
   res.json({
     user: toSelfProfile(req.user!),
     unreadNotifications,
     unreadMessages,
+    ...(refreshedToken ? { token: refreshedToken } : {}),
   });
 });
 
@@ -1724,22 +1800,12 @@ app.post('/api/auth/verify-email', rateLimit('verify_otp', 10, 60_000), async (r
           password,
         });
         if (signedIn?.session?.access_token) {
-          sessionToken = signedIn.session.access_token;
-          verifiedJwtCache.set(hashStableToken(sessionToken), {
-            userId: user.id,
-            expiresAt: Date.now() + 60_000,
-          });
+          sessionToken = issueSignedSessionToken(user.id);
           setSessionCookie(req, res, sessionToken);
         }
       }
     } else if (user.passwordHash && verifyPassword(password, user.passwordHash)) {
-      sessionToken = generateOpaqueToken();
-      store.state.sessions.push({
-        tokenHash: hashStableToken(sessionToken),
-        userId: user.id,
-        expiresAt: sessionExpiryIso(),
-        createdAt: new Date().toISOString(),
-      });
+      sessionToken = issueSignedSessionToken(user.id);
       setSessionCookie(req, res, sessionToken);
     }
   }
@@ -2101,14 +2167,7 @@ app.post('/api/admin/unlock', rateLimit('admin_unlock', 8, 60_000), (req, res) =
       createdAt: now,
     });
   }
-  const token = generateOpaqueToken();
-  store.state.sessions.push({
-    tokenHash: hashStableToken(token),
-    userId: adminUser.id,
-    expiresAt: sessionExpiryIso(),
-    createdAt: now,
-  });
-  persistLocalIfFallback(true);
+  const token = issueSignedSessionToken(adminUser.id);
   setSessionCookie(req, res, token);
   res.json({ token, user: toSelfProfile(adminUser) });
 });
