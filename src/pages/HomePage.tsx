@@ -99,72 +99,88 @@ export function HomePage() {
         {/* Prominent Smart Search Bar right below header */}
         <SmartSearchBar categories={categories} />
 
-        {/* Premium Promotional Campus Banner */}
-        <motion.div
-          initial={{ opacity: 1, y: settings.animationIntensity === 'minimal' ? 0 : 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="relative rounded-3xl overflow-hidden shadow-[0_14px_38px_-18px_rgba(11,59,140,0.35)] border border-slate-200/60 dark:border-slate-800 bg-[#0B3B8C]"
-        >
-          <img
-            src={bannerImage}
-            alt="Students buying and selling campus essentials on RESellit"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover object-center"
-          />
-          {/* Measured gradient scrim for effortless text readability */}
+        {/* Premium Promotional Campus Banner with Ambient Light & Layered Glass */}
+        <div className="relative">
           <div
-            className="absolute inset-0 bg-gradient-to-r from-[#071D46]/95 via-[#0B3B8C]/85 to-[#0D9488]/45"
             aria-hidden="true"
+            className="ambient-hero-halo pointer-events-none absolute -inset-x-4 -inset-y-4 sm:-inset-x-6 sm:-inset-y-5 rounded-[2.5rem] opacity-90"
           />
+          <motion.div
+            initial={{ opacity: 1, y: settings.animationIntensity === 'minimal' ? 0 : 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+            className="relative rounded-3xl overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_20px_48px_-20px_rgba(11,59,140,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_24px_54px_-18px_rgba(0,0,0,0.72)] border border-white/35 dark:border-white/15 bg-[#0B3B8C]"
+          >
+            <img
+              src={bannerImage}
+              alt="Students buying and selling campus essentials on RESellit"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover object-center"
+            />
+            {/* Measured gradient scrim + soft internal teal/blue light catch */}
+            <div
+              className="absolute inset-0 bg-gradient-to-r from-[#071D46]/95 via-[#0B3B8C]/82 to-[#0D9488]/42"
+              aria-hidden="true"
+            />
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                backgroundImage:
+                  'radial-gradient(60% 90% at 88% 12%, rgba(45,212,191,0.24), transparent 62%), radial-gradient(45% 75% at 8% 92%, rgba(56,189,248,0.2), transparent 65%)',
+              }}
+              aria-hidden="true"
+            />
 
-          <div className="relative z-10 px-4 sm:px-8 lg:px-10 py-6 sm:py-9 lg:py-11 max-w-2xl space-y-3">
-            <p className="text-xs sm:text-sm font-semibold tracking-wide text-teal-200">
-              {campusLabel ? `Marketplace · ${campusLabel}` : hp.heroSubtitle || 'RESellit · Buy Smart. Sell Easy.'}
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl lg:text-[2.65rem] font-bold tracking-tight text-white leading-[1.12]">
-              {hp.heroHeading || 'Buy and Sell Within Your Campus.'}
-            </h1>
-            <p className="text-xs sm:text-sm lg:text-base text-slate-100/90 leading-relaxed max-w-xl">
-              {hp.heroDescription ||
-                'Find affordable textbooks, handwritten notes, laptops, cycles, and hostel essentials directly from verified students near you.'}
-            </p>
+            <div className="relative z-10 p-4 sm:p-6 lg:p-8">
+              <div className="glass-hero-panel rounded-2xl px-4 py-5 sm:px-7 sm:py-7 lg:px-9 lg:py-8 max-w-2xl space-y-3">
+                <p className="text-[11px] sm:text-xs font-semibold tracking-wide text-teal-200/95">
+                  {campusLabel ? `Marketplace · ${campusLabel}` : hp.heroSubtitle || 'RESellit · Buy Smart. Sell Easy.'}
+                </p>
+                <h1 className="heading-hero font-bold text-white">
+                  {hp.heroHeading || 'Buy and Sell Within Your Campus.'}
+                </h1>
+                <p className="text-xs sm:text-sm lg:text-[15px] text-slate-100/90 leading-relaxed max-w-xl">
+                  {hp.heroDescription ||
+                    'Find affordable textbooks, handwritten notes, laptops, cycles, and hostel essentials directly from verified students near you.'}
+                </p>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => navigate(hp.primaryCtaLink || exploreUrl())}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white text-[#0B3B8C] hover:bg-teal-50 transition-colors inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer"
-              >
-                <span>{hp.primaryCtaText || 'Explore Marketplace'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate(hp.secondaryCtaLink || '/sell')}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{hp.secondaryCtaText || 'Post Your Ad'}</span>
-              </button>
+                <div className="flex flex-wrap items-center gap-2.5 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => navigate(hp.primaryCtaLink || exploreUrl())}
+                    className="px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white text-[#0B3B8C] hover:bg-teal-50 transition-colors inline-flex items-center gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,1),0_8px_20px_-10px_rgba(0,0,0,0.35)] whitespace-nowrap cursor-pointer"
+                  >
+                    <span>{hp.primaryCtaText || 'Explore Marketplace'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(hp.secondaryCtaLink || '/sell')}
+                    className="px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-teal-400 hover:bg-teal-300 text-slate-950 transition-colors inline-flex items-center gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_22px_-10px_rgba(13,148,136,0.65)] whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{hp.secondaryCtaText || 'Post Your Ad'}</span>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </motion.div>
+          </motion.div>
+        </div>
 
         {/* Collapsible Campus Stats Strip (collapsed by default) */}
         {hp.showStatsSection && stats && (
           <div
-            className={`rounded-2xl bg-white dark:bg-slate-900 border transition-colors overflow-hidden ${
+            className={`rounded-2xl glass-surface transition-colors overflow-hidden ${
               statsOpen
                 ? 'border-[#0D9488]/50 dark:border-teal-500/50'
-                : 'border-slate-200/85 dark:border-slate-800 hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
+                : 'hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
             }`}
           >
             <button
               type="button"
               aria-expanded={statsOpen}
               onClick={() => setStatsOpen((prev) => !prev)}
-              className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+              className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white/40 dark:hover:bg-slate-800/35 transition-colors cursor-pointer"
             >
               <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
                 Marketplace Stats
@@ -185,7 +201,7 @@ export function HomePage() {
               }`}
             >
               <div className="overflow-hidden">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 border-t border-slate-200/60 dark:border-slate-800/70">
                   {[
                     { label: 'Active listings', value: String(stats.activeListings), accent: false },
                     { label: 'Student profiles', value: String(stats.registeredStudents), accent: false },
@@ -194,7 +210,7 @@ export function HomePage() {
                   ].map((stat) => (
                     <div
                       key={stat.label}
-                      className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-3 py-2.5"
+                      className="rounded-xl glass-inner-panel px-3 py-2.5"
                     >
                       <p
                         className={`font-mono text-lg sm:text-xl font-bold tabular-nums leading-tight ${
@@ -220,7 +236,7 @@ export function HomePage() {
           {config.banners.map((banner) => (
             <div
               key={banner.id}
-              className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch"
+              className="rounded-3xl glass-surface-elevated overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch"
             >
               <div
                 className={`${banner.imageUrl ? 'md:col-span-7' : 'md:col-span-12'} p-6 sm:p-8 flex flex-col justify-center gap-3`}
@@ -263,7 +279,7 @@ export function HomePage() {
     categories: hp.showCategoriesSection ? (
       <section key="categories" id="categories" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-24">
         <div className="flex items-center justify-between gap-3 mb-3">
-          <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate">
+          <h2 className="heading-section font-bold text-slate-900 dark:text-white truncate">
             Browse Categories
           </h2>
           <div className="flex items-center gap-3 shrink-0">
@@ -272,7 +288,7 @@ export function HomePage() {
                 type="button"
                 aria-expanded={categoriesExpanded}
                 onClick={() => setCategoriesExpanded((prev) => !prev)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0D9488] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg glass-surface text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0D9488] cursor-pointer"
               >
                 <span>{categoriesExpanded ? 'Show Less' : `More (${prioritizedCategories.length - 3})`}</span>
                 <ChevronDown
@@ -303,7 +319,7 @@ export function HomePage() {
                 whileHover={{ y: settings.animationIntensity === 'minimal' ? 0 : -2 }}
                 transition={{ duration: 0.15 }}
                 onClick={() => navigate(exploreUrl({ category: cat.slug }))}
-                className="group flex flex-col items-center text-center gap-1.5 p-2 sm:p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 hover:border-[#0D9488]/60 dark:hover:border-teal-500/60 shadow-[0_1px_4px_-2px_rgba(15,23,42,0.06)] transition-all cursor-pointer"
+                className="group flex flex-col items-center text-center gap-1.5 p-2 sm:p-2.5 rounded-2xl glass-card-product transition-[border-color,box-shadow] cursor-pointer"
               >
                 <div
                   className={`w-full h-18 sm:h-24 md:h-28 rounded-xl overflow-hidden flex items-center justify-center ${visual.tintClass}`}
@@ -344,7 +360,7 @@ export function HomePage() {
         )}
         <div className="flex items-end justify-between gap-4">
           <div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+            <h2 className="heading-section font-bold text-slate-900 dark:text-white">
               Recommended For You
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -405,17 +421,17 @@ export function HomePage() {
         >
           {hp.showHowItWorksSection && (
             <div
-              className={`rounded-2xl bg-white dark:bg-slate-900 border transition-colors overflow-hidden ${
+              className={`rounded-2xl glass-surface transition-colors overflow-hidden ${
                 howItWorksOpen
                   ? 'border-[#0D9488]/50 dark:border-teal-500/50'
-                  : 'border-slate-200/85 dark:border-slate-800 hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
+                  : 'hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
               }`}
             >
               <button
                 type="button"
                 aria-expanded={howItWorksOpen}
                 onClick={() => setHowItWorksOpen((prev) => !prev)}
-                className="w-full px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                className="w-full px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4 text-left hover:bg-white/40 dark:hover:bg-slate-800/35 transition-colors cursor-pointer"
               >
                 <div className="min-w-0">
                   <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
@@ -490,17 +506,17 @@ export function HomePage() {
 
           {hp.showTrustSection && (
             <div
-              className={`rounded-2xl bg-white dark:bg-slate-900 border transition-colors overflow-hidden ${
+              className={`rounded-2xl glass-surface transition-colors overflow-hidden ${
                 trustOpen
                   ? 'border-[#0D9488]/50 dark:border-teal-500/50'
-                  : 'border-slate-200/85 dark:border-slate-800 hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
+                  : 'hover:border-[#0D9488]/40 dark:hover:border-teal-500/40'
               }`}
             >
               <button
                 type="button"
                 aria-expanded={trustOpen}
                 onClick={() => setTrustOpen((prev) => !prev)}
-                className="w-full px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                className="w-full px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4 text-left hover:bg-white/40 dark:hover:bg-slate-800/35 transition-colors cursor-pointer"
               >
                 <div className="min-w-0">
                   <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
@@ -536,7 +552,7 @@ export function HomePage() {
                         return (
                           <div
                             key={item.title + idx}
-                            className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2"
+                            className="p-4 rounded-2xl glass-inner-panel space-y-2"
                           >
                             <Icon className="w-5 h-5 text-teal-600 dark:text-teal-400" />
                             <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">

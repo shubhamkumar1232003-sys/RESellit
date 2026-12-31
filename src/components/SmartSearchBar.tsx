@@ -114,11 +114,11 @@ export function SmartSearchBar({
       <form
         onSubmit={handleSubmit}
         role="search"
-        className={`flex items-center gap-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus-within:border-[#0D9488] focus-within:ring-2 focus-within:ring-[#0D9488]/20 transition-shadow ${
-          compact ? 'px-3 py-1.5 shadow-sm' : 'px-3.5 sm:px-4 py-2 shadow-sm'
+        className={`flex items-center gap-2 rounded-2xl glass-surface-elevated focus-within:border-[#0D9488] focus-within:ring-2 focus-within:ring-[#0D9488]/22 transition-shadow ${
+          compact ? 'px-3 py-1.5' : 'px-3.5 sm:px-4 py-2'
         }`}
       >
-        <Search className="w-5 h-5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+        <Search className="w-[18px] h-[18px] text-[#0B3B8C]/75 dark:text-teal-300/80 shrink-0" aria-hidden="true" />
         <input
           type="search"
           value={query}
@@ -129,7 +129,7 @@ export function SmartSearchBar({
           }}
           placeholder="Search books, notes, laptops, cycles, sellers..."
           aria-label="Search marketplace products"
-          className="w-full min-w-0 bg-transparent text-sm sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none py-1.5"
+          className="w-full min-w-0 bg-transparent text-[13.5px] sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none py-1.5"
         />
         {query && (
           <button
@@ -147,8 +147,8 @@ export function SmartSearchBar({
         )}
         <button
           type="submit"
-          className={`rounded-xl bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-            compact ? 'px-3.5 py-2 text-xs' : 'px-4 sm:px-5 py-2.5 text-xs sm:text-sm'
+          className={`rounded-xl bg-[#0B3B8C] hover:bg-[#082F70] dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_16px_-8px_rgba(11,59,140,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-8px_rgba(20,184,166,0.5)] ${
+            compact ? 'px-3.5 py-2 text-xs' : 'px-4 sm:px-5 py-2 text-xs sm:text-sm'
           }`}
         >
           Search
@@ -160,7 +160,7 @@ export function SmartSearchBar({
         <div
           role="listbox"
           aria-label="Search suggestions"
-          className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden"
+          className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-2xl bg-white dark:bg-[#0F172A] glass-layered-floating overflow-hidden"
         >
           {matchingCategories.length > 0 && (
             <div className="p-3 border-b border-slate-100 dark:border-slate-800">

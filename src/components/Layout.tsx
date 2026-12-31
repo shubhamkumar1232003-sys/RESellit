@@ -399,26 +399,32 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <main className="flex-1 pb-6 lg:pb-0">
-        {isMaintenanceBlocked ? (
-          <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
-            <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
-              Scheduled Maintenance
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              {settings.maintenanceMessage}
-            </p>
-            <button
-              type="button"
-              onClick={() => go('/auth')}
-              className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#0B3B8C] text-white cursor-pointer"
-            >
-              Admin Sign In
-            </button>
-          </div>
-        ) : (
-          children
-        )}
+      <main className="relative flex-1 pb-6 lg:pb-0">
+        <div
+          aria-hidden="true"
+          className="ambient-page-wash pointer-events-none absolute inset-x-0 top-0 h-[440px]"
+        />
+        <div className="relative z-10">
+          {isMaintenanceBlocked ? (
+            <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
+              <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">
+                Scheduled Maintenance
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                {settings.maintenanceMessage}
+              </p>
+              <button
+                type="button"
+                onClick={() => go('/auth')}
+                className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#0B3B8C] text-white cursor-pointer"
+              >
+                Admin Sign In
+              </button>
+            </div>
+          ) : (
+            children
+          )}
+        </div>
       </main>
 
       {/* Clean Marketplace Footer (with extra bottom clearance on mobile for bottom nav) */}
@@ -594,7 +600,7 @@ export function Layout({ children }: { children: ReactNode }) {
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-3.5 flex items-start gap-3"
+              className="rounded-2xl bg-white dark:bg-[#0F172A] glass-layered-floating p-3.5 flex items-start gap-3"
             >
               <button
                 type="button"

@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import { Layout } from './components/Layout';
+import { StartupSplash } from './components/StartupSplash';
 import { AuthProvider } from './lib/auth';
 import { CampusProvider } from './lib/campus';
 import { PWAProvider } from './lib/pwa';
@@ -181,6 +182,7 @@ function AppRoutes() {
 export default function App() {
   return (
     <SiteConfigProvider>
+      <StartupSplash />
       <RouterProvider>
         <CampusProvider>
           <PWAProvider>

@@ -337,8 +337,13 @@ export function AuthPage() {
   const targetVerifyEmail = pendingEmail || email;
 
   return (
-    <div className="max-w-md mx-auto px-4 py-14">
-      <div className="rounded-2xl glass-surface-elevated p-6 sm:p-8 space-y-6">
+    <div className="max-w-md mx-auto px-4 py-12 sm:py-16">
+      <div className="relative">
+        <div
+          aria-hidden="true"
+          className="ambient-auth-halo pointer-events-none absolute -inset-6 sm:-inset-10 rounded-[2.5rem]"
+        />
+        <div className="relative rounded-3xl glass-surface-elevated p-6 sm:p-8 space-y-6">
         <div className="space-y-1.5">
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
             {mode === 'login' && 'Welcome back'}
@@ -679,6 +684,7 @@ export function AuthPage() {
               Back to Sign In
             </button>
           )}
+        </div>
         </div>
       </div>
     </div>

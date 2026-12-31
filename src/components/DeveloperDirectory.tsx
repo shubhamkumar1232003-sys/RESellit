@@ -119,10 +119,10 @@ export function DeveloperDirectory({
                 return (
                   <div
                     key={dev.id}
-                    className={`rounded-2xl bg-slate-50/70 dark:bg-[#0B1120]/70 overflow-hidden border transition-colors ${
+                    className={`rounded-2xl glass-inner-panel overflow-hidden transition-colors ${
                       isOpen
                         ? 'border-[#0D9488]/50 dark:border-teal-500/50'
-                        : 'border-slate-200/80 dark:border-slate-800/80'
+                        : 'hover:border-[#0D9488]/35 dark:hover:border-teal-500/35'
                     }`}
                   >
                     <button
